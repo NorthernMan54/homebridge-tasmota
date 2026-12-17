@@ -67,19 +67,21 @@ export class tasmotaFanService extends TasmotaService {
         value = this.parseValue(this.accessory.context.device[this.uniq_id].val_tpl, message.toString());
       }
 
-      if (this.service?.getCharacteristic(this.platform.Characteristic.On).value !== (value
-        === this.accessory.context.device[this.uniq_id].pl_on)) {
-        // Use debug logging for no change updates, and info when a change occurred
+      if (!this.isMissing(value, topic)) {
+        if (this.service?.getCharacteristic(this.platform.Characteristic.On).value !== (value
+          === this.accessory.context.device[this.uniq_id].pl_on)) {
+          // Use debug logging for no change updates, and info when a change occurred
 
-        this.platform.log.info('Updating \'%s\' to %s', this.service?.displayName, value);
-      } else {
-        this.platform.log.debug('Updating \'%s\' to %s', this.service?.displayName, value);
+          this.platform.log.info('Updating \'%s\' to %s', this.service?.displayName, value);
+        } else {
+          this.platform.log.debug('Updating \'%s\' to %s', this.service?.displayName, value);
+        }
+        this.platform.log.debug('Updating \'%s\' to %s ? %s', this.service?.displayName, value, this.accessory.context.device[this.uniq_id].pl_on);
+        this.platform.log.debug('Updating \'%s\' to %s ? %s', this.service?.displayName, value, (value
+          === this.accessory.context.device[this.uniq_id].pl_on));
+        this.service?.getCharacteristic(this.platform.Characteristic.On).updateValue((value
+          === this.accessory.context.device[this.uniq_id].pl_on));
       }
-      this.platform.log.debug('Updating \'%s\' to %s ? %s', this.service?.displayName, value, this.accessory.context.device[this.uniq_id].pl_on);
-      this.platform.log.debug('Updating \'%s\' to %s ? %s', this.service?.displayName, value, (value
-        === this.accessory.context.device[this.uniq_id].pl_on));
-      this.service?.getCharacteristic(this.platform.Characteristic.On).updateValue((value
-        === this.accessory.context.device[this.uniq_id].pl_on));
 
       // Update RotationSpeed if supported
 
@@ -87,12 +89,14 @@ export class tasmotaFanService extends TasmotaService {
         // Use debug logging for no change updates, and info when a change occurred
         const bri_val = this.parseValue(this.accessory.context.device[this.uniq_id].bri_val_tpl, message.toString());
 
-        if (this.service?.getCharacteristic(this.platform.Characteristic.RotationSpeed).value !== bri_val) {
-          this.platform.log.info('Updating \'%s\' RotationSpeed to %s', this.service?.displayName, bri_val);
-        } else {
-          this.platform.log.debug('Updating \'%s\' RotationSpeed to %s', this.service?.displayName, bri_val);
+        if (!this.isMissing(bri_val, topic)) {
+          if (this.service?.getCharacteristic(this.platform.Characteristic.RotationSpeed).value !== bri_val) {
+            this.platform.log.info('Updating \'%s\' RotationSpeed to %s', this.service?.displayName, bri_val);
+          } else {
+            this.platform.log.debug('Updating \'%s\' RotationSpeed to %s', this.service?.displayName, bri_val);
+          }
+          this.service?.getCharacteristic(this.platform.Characteristic.RotationSpeed).updateValue(bri_val as Nullable<CharacteristicValue>);
         }
-        this.service?.getCharacteristic(this.platform.Characteristic.RotationSpeed).updateValue(bri_val as Nullable<CharacteristicValue>);
       }
     } catch (err: unknown) {
       this.platform.log.error('ERROR: Message Parse Error', topic, message.toString());

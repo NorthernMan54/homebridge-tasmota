@@ -202,16 +202,18 @@ export class tasmotaLightService extends TasmotaService {
         value = this.parseValue(this.accessory.context.device[this.uniq_id].val_tpl, message.toString());
       }
       // debug('val_tpl', this.accessory.context.device[this.uniq_id].stat_val_tpl);
-      if (this.service?.getCharacteristic(this.platform.Characteristic.On).value !== (value
-        === this.accessory.context.device[this.uniq_id].pl_on)) {
-        // Use debug logging for no change updates, and info when a change occurred
+      if (!this.isMissing(value, topic)) {
+        if (this.service?.getCharacteristic(this.platform.Characteristic.On).value !== (value
+          === this.accessory.context.device[this.uniq_id].pl_on)) {
+          // Use debug logging for no change updates, and info when a change occurred
 
-        this.platform.log.info('Updating \'%s\' to %s', this.accessory.displayName, value);
-      } else {
-        this.platform.log.debug('Updating \'%s\' to %s', this.accessory.displayName, value);
+          this.platform.log.info('Updating \'%s\' to %s', this.accessory.displayName, value);
+        } else {
+          this.platform.log.debug('Updating \'%s\' to %s', this.accessory.displayName, value);
+        }
+        this.service?.getCharacteristic(this.platform.Characteristic.On).updateValue((value
+          === this.accessory.context.device[this.uniq_id].pl_on));
       }
-      this.service?.getCharacteristic(this.platform.Characteristic.On).updateValue((value
-        === this.accessory.context.device[this.uniq_id].pl_on));
 
       // Update brightness if supported
 
@@ -219,18 +221,21 @@ export class tasmotaLightService extends TasmotaService {
         // Use debug logging for no change updates, and info when a change occurred
         const bri_val = this.parseValue(this.accessory.context.device[this.uniq_id].bri_val_tpl, message.toString());
 
-        if (this.service?.getCharacteristic(this.platform.Characteristic.Brightness).value !== bri_val) {
-          this.platform.log.info('Updating \'%s\' Brightness to %s', this.accessory.displayName, bri_val);
-        } else {
-          this.platform.log.debug('Updating \'%s\' Brightness to %s', this.accessory.displayName, bri_val);
-        }
+        if (!this.isMissing(bri_val, topic)) {
+          if (this.service?.getCharacteristic(this.platform.Characteristic.Brightness).value !== bri_val) {
+            this.platform.log.info('Updating \'%s\' Brightness to %s', this.accessory.displayName, bri_val);
+          } else {
+            this.platform.log.debug('Updating \'%s\' Brightness to %s', this.accessory.displayName, bri_val);
+          }
 
-        this.service?.getCharacteristic(this.platform.Characteristic.Brightness).updateValue(bri_val);
+          this.service?.getCharacteristic(this.platform.Characteristic.Brightness).updateValue(bri_val);
+        }
       }
 
       // Update color settings RGB
 
-      if (this.accessory.context.device[this.uniq_id].rgb_stat_t) {
+      if (this.accessory.context.device[this.uniq_id].rgb_stat_t
+        && !this.isMissing(this.parseValue(this.accessory.context.device[this.uniq_id].rgb_val_tpl, message.toString()), topic)) {
         debug('RGB->HSL RGB(%s,%s,%s) HSB(%s) From Tasmota HSB(%s)',
           this.parseValue(this.accessory.context.device[this.uniq_id].rgb_val_tpl, message.toString()).split(',')[0],
           this.parseValue(this.accessory.context.device[this.uniq_id].rgb_val_tpl, message.toString()).split(',')[1],
@@ -265,7 +270,8 @@ export class tasmotaLightService extends TasmotaService {
 
       // Update color settings HSB
 
-      if (this.accessory.context.device[this.uniq_id].hs_stat_t) {
+      if (this.accessory.context.device[this.uniq_id].hs_stat_t
+        && !this.isMissing(this.parseValue(this.accessory.context.device[this.uniq_id].hs_val_tpl, message.toString()), topic)) {
         debug('HSB(%s) From Tasmota HSB(%s)', this.parseValue(this.accessory.context.device[this.uniq_id].hs_val_tpl, message.toString()),
           JSON.parse(message.toString()).HSBColor);
 
@@ -304,32 +310,38 @@ export class tasmotaLightService extends TasmotaService {
 
         const clr_temp = this.parseValue(this.accessory.context.device[this.uniq_id].clr_temp_val_tpl, message.toString());
 
-        if (this.service?.getCharacteristic(this.platform.Characteristic.ColorTemperature).value !== clr_temp) {
-          this.platform.log.info('Updating \'%s\' ColorTemperature to %s', this.accessory.displayName, clr_temp);
-        } else {
-          this.platform.log.debug('Updating \'%s\' ColorTemperature to %s', this.accessory.displayName, clr_temp);
-        }
+        if (!this.isMissing(clr_temp, topic)) {
+          if (this.service?.getCharacteristic(this.platform.Characteristic.ColorTemperature).value !== clr_temp) {
+            this.platform.log.info('Updating \'%s\' ColorTemperature to %s', this.accessory.displayName, clr_temp);
+          } else {
+            this.platform.log.debug('Updating \'%s\' ColorTemperature to %s', this.accessory.displayName, clr_temp);
+          }
 
-        this.service?.getCharacteristic(this.platform.Characteristic.ColorTemperature).updateValue(clr_temp);
+          this.service?.getCharacteristic(this.platform.Characteristic.ColorTemperature).updateValue(clr_temp);
+        }
       }
 
       // RGB Lights that support effects
 
       if (this.platform.config.effects && this.accessory.context.device[this.uniq_id].fx_cmd_t) {
-        this.TVservice?.getCharacteristic(this.platform.Characteristic.Active).updateValue((value
-          === this.accessory.context.device[this.uniq_id].pl_on
-          ? 1
-          : 0));
+        if (!this.isMissing(value, topic)) {
+          this.TVservice?.getCharacteristic(this.platform.Characteristic.Active).updateValue((value
+            === this.accessory.context.device[this.uniq_id].pl_on
+            ? 1
+            : 0));
+        }
 
         const effects = this.parseValue(this.accessory.context.device[this.uniq_id].fx_val_tpl, message.toString());
 
-        if (this.TVservice?.getCharacteristic(this.platform.Characteristic.ActiveIdentifier).value !== effects) {
-          this.platform.log.info('Updating \'%s\' Effects Scheme to %s', this.accessory.displayName, effects);
-        } else {
-          this.platform.log.debug('Updating \'%s\' Effects Scheme to %s', this.accessory.displayName, effects);
-        }
+        if (!this.isMissing(effects, topic)) {
+          if (this.TVservice?.getCharacteristic(this.platform.Characteristic.ActiveIdentifier).value !== effects) {
+            this.platform.log.info('Updating \'%s\' Effects Scheme to %s', this.accessory.displayName, effects);
+          } else {
+            this.platform.log.debug('Updating \'%s\' Effects Scheme to %s', this.accessory.displayName, effects);
+          }
 
-        this.TVservice?.getCharacteristic(this.platform.Characteristic.ActiveIdentifier).updateValue(effects);
+          this.TVservice?.getCharacteristic(this.platform.Characteristic.ActiveIdentifier).updateValue(effects);
+        }
       }
     } catch (err: unknown) {
       this.platform.log.error('ERROR: Message Parse Error', topic, message.toString());

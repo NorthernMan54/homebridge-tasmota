@@ -99,6 +99,10 @@ export class tasmotaBinarySensorService extends TasmotaService {
       if (this.accessory.context.device[this.uniq_id].val_tpl) {
         value = this.parseValue(this.accessory.context.device[this.uniq_id].val_tpl, message.toString());
       }
+
+      if (this.isMissing(value, topic)) {
+        return;
+      }
       // debug('value', value, typeof value);
       // debug('device_class', this.device_class);
 
