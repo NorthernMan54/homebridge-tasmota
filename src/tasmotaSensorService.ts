@@ -174,7 +174,12 @@ export class tasmotaSensorService extends TasmotaService {
     this.accessory.context.timeout = this.platform.autoCleanup(this.accessory);
 
     try {
-      const value: number = Number(this.parseValue(this.accessory.context.device[this.uniq_id].val_tpl, message.toString()));
+      const reading = this.parseValue(this.accessory.context.device[this.uniq_id].val_tpl, message.toString());
+      const value: number = Number(reading);
+
+      if (this.isMissing(reading, topic) || Number.isNaN(value)) {
+        return;
+      }
 
       // Sensor value tweaks or adjustments needed for homekit
 

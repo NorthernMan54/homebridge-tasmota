@@ -136,6 +136,10 @@ export class TasmotaService {
     try {
       let value = this.parseValue(this.accessory.context.device[this.uniq_id].val_tpl, message.toString());
 
+      if (this.isMissing(value, topic)) {
+        return;
+      }
+
       // Sensor value tweaks or adjustments needed for homekit
 
       switch (this.device_class) {
@@ -201,6 +205,19 @@ export class TasmotaService {
   delta(value1: Nullable<CharacteristicValue> | undefined, value2: Nullable<CharacteristicValue> | undefined) {
     // debug("delta", (parseInt(value1) !== parseInt(value2)));
     return (Number.parseInt(String(value1)) !== Number.parseInt(String(value2)));
+  }
+
+  /**
+   * True when a message didn't include the value, so the last known state should be kept.
+   * parseValue returns an empty string when the key is absent or null, or the message can't be parsed.
+   */
+
+  protected isMissing(value: unknown, topic: string): boolean {
+    if (value === undefined || value === null || String(value).trim() === '') {
+      this.platform.log.debug('No value for \'%s\' in message on \'%s\', keeping the last state', this.service?.displayName, topic);
+      return true;
+    }
+    return false;
   }
 
   parseValue(valueTemplate: string, value: string): string {
