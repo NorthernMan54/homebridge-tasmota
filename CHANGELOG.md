@@ -11,6 +11,12 @@ All notable changes to this project will be documented in this file. This projec
 
 ### Fixes
 - A message that doesn't include a device's value no longer changes its state. Before, sensors dropped to 0 ( -17.8 °C for °F sensors ) and switches, lights, fans, motion, contact and leak sensors went to off. The last known state is now kept, including when a sensor reports `null`
+- °F sensors without a device class are converted to °C, and temperature sensors without a unit are treated as °C instead of never updating
+- PM2.5 sensors now set the HomeKit air quality (US EPA breakpoints in µg/m³: up to 12 Excellent, 35.4 Good, 55.4 Fair, 150.4 Inferior, above Poor)
+- Doorbells that send `ON`/`OFF` trigger, and motion, contact, door and moisture sensors work when `payload_on`/`payload_off` are booleans or numbers
+- `off_delay` is supported: a binary sensor goes off that many seconds after its last on message
+- Contact and door sensor history is saved as door history, not motion
+- Removing a service no longer stops other services using the same MQTT topic
 
 ### Changes
 - Discovery messages are collected per device and processed in a fixed order (primary services, then sensors, then status), and teleperiod is sent once per device
