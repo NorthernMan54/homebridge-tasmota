@@ -513,20 +513,21 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
       if (this.services[uniq_id].service) {
         this.log.info('Removing Service', this.services[uniq_id].service?.displayName);
 
-        if (this.services[uniq_id]?.statusSubscribe) {
-          // debug("Cleaned up listeners", mqttHost);
-          // debug(this.services[uniq_id].statusSubscribe.event);
-          if (this.services[uniq_id].statusSubscribe?.event) {
-            this.mqttHost.removeAllListeners(this.services[uniq_id].statusSubscribe?.event);
-          } else {
-            this.log.error('statusSubscribe.event missing', this.services[uniq_id].service?.displayName);
+        this.services[uniq_id].cleanup();
+
+        // Remove only this service's listeners, other services may share the topic
+        for (const subscription of [this.services[uniq_id].statusSubscribe, this.services[uniq_id].availabilitySubscribe]) {
+          if (!subscription?.event) {
+            continue;
           }
-          if (this.services[uniq_id]?.availabilitySubscribe) {
-            this.mqttHost.removeAllListeners(this.services[uniq_id].availabilitySubscribe?.event);
+          if (this.mqttHost.listeners(subscription.event).includes(subscription.callback)) {
+            this.mqttHost.removeListener(subscription.event, subscription.callback);
+          } else if (this.mqttHost.listenerCount(subscription.event) === 1) {
+            // Service that registered a different function than it stored, and nobody else listens
+            this.mqttHost.removeAllListeners(subscription.event);
           } else {
-            this.log.error('availabilitySubscribe missing', this.services[uniq_id].service?.displayName);
+            debug('serviceCleanup - listener not found for shared topic', subscription.event);
           }
-          // debug("Cleaned up listeners", existingAccessory.context.mqttHost);
         }
         // This error message is stupid......
         existingAccessory.removeService(this.services[uniq_id].service);
