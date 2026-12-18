@@ -25,6 +25,8 @@ export class tasmotaSensorService extends TasmotaService {
 
     if (!deviceConfig.dev_cla) {
       deviceConfig.dev_cla = this.findDeviceClass(deviceConfig.unit_of_meas, deviceConfig.ic);
+      // The base class read the class before it was inferred
+      this.device_class = deviceConfig.dev_cla;
     }
 
     switch (deviceConfig.dev_cla) {
@@ -186,7 +188,8 @@ export class tasmotaSensorService extends TasmotaService {
       let adjustedValue: number = value;
       switch (this.device_class) {
         case 'temperature':
-          if (this.accessory.context.device[this.uniq_id].unit_of_meas.toUpperCase() === '°F') {
+          // A missing unit means °C
+          if (/F$/i.test(String(this.accessory.context.device[this.uniq_id].unit_of_meas ?? '').trim())) {
             adjustedValue = Math.round((value - 32) * 5 / 9 * 10) / 10;
           } else {
             adjustedValue = Math.round(value * 10) / 10;
@@ -196,6 +199,13 @@ export class tasmotaSensorService extends TasmotaService {
           // normalize LX in the range homebridge expects
           adjustedValue = (value < 0.0001 ? 0.0001 : (value > 100000 ? 100000 : value));
           break;
+        case 'pm25': {
+          const unit = String(this.accessory.context.device[this.uniq_id].unit_of_meas ?? '').trim();
+          if (unit === '' || /^(µ|μ|u)g\/m(³|3)$/i.test(unit)) {
+            this.service?.updateCharacteristic(this.platform.Characteristic.AirQuality, this.pm25ToAirQuality(value));
+          }
+          break;
+        }
         case 'co2':
           if (value > 1200) {
             this.service?.setCharacteristic(this.platform.Characteristic.CarbonDioxideDetected,
@@ -264,6 +274,24 @@ export class tasmotaSensorService extends TasmotaService {
       this.platform.log.error('ERROR: Message Parse Error', topic, message.toString());
       this.platform.log.debug(String((err && (err as Error).message ? (err as Error).message : err)));
     }
+  }
+
+  /**
+   * Map PM2.5 in ug/m3 to HomeKit AirQuality using the US EPA AQI breakpoints:
+   * up to 12.0 Excellent, 12.1-35.4 Good, 35.5-55.4 Fair, 55.5-150.4 Inferior, above Poor.
+   */
+  pm25ToAirQuality(pm25: number): number {
+    const AirQuality = this.platform.Characteristic.AirQuality;
+    if (pm25 <= 12) {
+      return AirQuality.EXCELLENT;
+    } else if (pm25 <= 35.4) {
+      return AirQuality.GOOD;
+    } else if (pm25 <= 55.4) {
+      return AirQuality.FAIR;
+    } else if (pm25 <= 150.4) {
+      return AirQuality.INFERIOR;
+    }
+    return AirQuality.POOR;
   }
 
   findDeviceClass(unit_of_meas: string, icon: string): string | undefined {
