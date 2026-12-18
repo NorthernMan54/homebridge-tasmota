@@ -18,6 +18,10 @@ All notable changes to this project will be documented in this file. This projec
 - Contact and door sensor history is saved as door history, not motion
 - Removing a service no longer stops other services using the same MQTT topic
 
+- Lights no longer handle every status and availability message twice
+- Light brightness honours the discovery's `bri_scl` (default 255, Tasmota sends 100), so 128 of 255 shows as 50% and commands are scaled back
+- Setting hue, saturation and brightness together sends one HSBColor command with all the new values, so the old brightness is no longer restored
+
 ### Changes
 - Discovery messages are collected per device and processed in a fixed order (primary services, then sensors, then status), and teleperiod is sent once per device
 - Node.js 26 support
