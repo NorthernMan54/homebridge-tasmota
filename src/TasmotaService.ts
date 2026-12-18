@@ -87,17 +87,26 @@ export class TasmotaService {
         this.platform.log.debug('Creating statusUpdate listener for %s %s', this.accessory.context.device[this.uniq_id].stat_t,
           this.accessory.context.device[this.uniq_id].name);
         this.statusSubscribe = { event: this.accessory.context.device[this.uniq_id].stat_t, callback: this.statusUpdate.bind(this) };
-        this.platform.mqttHost.on(this.accessory.context.device[this.uniq_id].stat_t, this.statusUpdate.bind(this));
+        // Register the stored callback so removing this service removes only its own listener
+        this.platform.mqttHost.on(this.statusSubscribe.event, this.statusSubscribe.callback);
         this.platform.mqttHost.statusSubscribe(this.accessory.context.device[this.uniq_id].stat_t);
       }
       if (this.accessory.context.device[this.uniq_id].avty_t) {
         this.availabilitySubscribe = { event: this.accessory.context.device[this.uniq_id].avty_t, callback: this.availabilityUpdate.bind(this) };
-        this.platform.mqttHost.on(this.accessory.context.device[this.uniq_id].avty_t, this.availabilityUpdate.bind(this));
+        this.platform.mqttHost.on(this.availabilitySubscribe.event, this.availabilitySubscribe.callback);
         this.platform.mqttHost.availabilitySubscribe(this.accessory.context.device[this.uniq_id].avty_t);
       } else {
         this.platform.log.warn('Warning: Availability not supported for: %s', this.accessory.context.device[this.uniq_id].name);
       }
     }
+  }
+
+  /**
+   * Called when the service is removed. Subclasses with timers override this and call super.
+   */
+
+  cleanup() {
+    // Subscriptions are removed by the platform
   }
 
   deviceClassToHKCharacteristic(device_class: string) {
