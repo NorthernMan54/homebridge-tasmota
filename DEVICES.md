@@ -855,3 +855,27 @@ It takes **3 failed checks** to trigger a modem restart, so a restart happens af
 5. **Then about every 12 hours**
 
 As soon as any check succeeds, everything resets: checks go back to every minute, and the next outage starts again at the top of this list.
+
+# Protect Doorbell Trigger
+
+```
+Backlog Template {"NAME":"Doorbell","GPIO":[0,0,0,0,257,256,0,0,0,0,0,0,0,0],"FLAG":0,"BASE":18}; PowerOnState 0; PulseTime1 10; PulseTime2 10; DeviceName Doorbell; FriendlyName1 Doorbell; FriendlyName2 Relay 2; SetOption59 1; Topic tasmota_%06X; SetOption57 1; Module 0
+```
+
+## UniFi Protect: doorbell webhook alarm
+
+In UniFi Protect, go to **Alarm Manager → Create Alarm**.
+
+> **Note:** Menu names can vary a little between versions.
+
+1. **Trigger:** Choose your doorbell press, or another event, and the camera it applies to.
+2. **Action:** Choose **Webhook**, then **Custom Webhook**.
+3. **Delivery URL:** Paste this:
+
+   ```
+   http://192.168.1.104/cm?cmnd=Power1%20On
+   ```
+
+4. **Method:** Choose `GET`, which may be under **Advanced Settings**. `POST` also worked when I tested relay 1.
+5. **Headers and authentication:** Leave these empty.
+6. **Save and test:** Save it, then use the test button if there is one, or press the doorbell.
