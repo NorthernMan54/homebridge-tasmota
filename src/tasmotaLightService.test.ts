@@ -91,7 +91,7 @@ describe('Light service', () => {
     });
   });
 
-  test('colour and brightness set together send one HSBColor command with all three new values', () => {
+  test('colour and brightness set together send one HSBColor command with all three new values', async () => {
     const id = 'HSB1_LI_1';
     const c = base(id, {
       bri_cmd_t: `cmnd/${id}/Dimmer`,
@@ -106,14 +106,31 @@ describe('Light service', () => {
     char(id, api.hap.Characteristic.Brightness).updateValue(20);
     const sendSpy = vi.spyOn(mockMqttEmitter, 'sendMessage');
     const { Hue, Saturation, Brightness } = api.hap.Characteristic;
-    char(id, Hue).emit('set', 200, vi.fn());
-    char(id, Saturation).emit('set', 80, vi.fn());
-    char(id, Brightness).emit('set', 70, vi.fn());
-    vi.advanceTimersByTime(200);
+    // setValue runs the set handler and, like a HomeKit write, stores the value once it succeeds
+    char(id, Hue).setValue(200);
+    char(id, Saturation).setValue(80);
+    char(id, Brightness).setValue(70);
+    await vi.advanceTimersByTimeAsync(200);
     const hsb = sendSpy.mock.calls.filter(([t]) => t === c.hs_cmd_t);
     expect(hsb).toHaveLength(1);
     expect(hsb[0][1]).toBe('200,80,70');
     // the last command on the wire must not be a stale-brightness one
     expect(sendSpy.mock.calls.at(-1)?.[1]).toBe('200,80,70');
+  });
+
+  test('a brightness-only change sends Dimmer, so a white light stays white', async () => {
+    const id = 'HSB2_LI_1';
+    const c = base(id, {
+      bri_cmd_t: `cmnd/${id}/Dimmer`,
+      bri_scl: 100,
+      bri_val_tpl: '{{value_json.Dimmer}}',
+      hs_cmd_t: `cmnd/${id}/HSBColor`,
+      hs_val_tpl: '{{value_json.HSBColor.split(",")[0]}},{{value_json.HSBColor.split(",")[1]}}',
+    });
+    emitDiscovered(`homeassistant/light/${id}/config`, c);
+    const sendSpy = vi.spyOn(mockMqttEmitter, 'sendMessage');
+    char(id, api.hap.Characteristic.Brightness).setValue(40);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sendSpy.mock.calls).toEqual([[c.bri_cmd_t, '40']]);
   });
 });

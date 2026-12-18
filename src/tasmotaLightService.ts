@@ -351,11 +351,7 @@ export class tasmotaLightService extends TasmotaService {
 
   setBrightness(value: CharacteristicValue, callback: CharacteristicSetCallback) {
     this.platform.log.info('%s Set Characteristic Brightness ->', this.accessory.displayName, value);
-    if (this.update && this.accessory.context.device[this.uniq_id].hs_cmd_t) {
-      // HSBColor carries brightness, so send it with the colour in one command
-      this.update.put({ newBrightness: value }).then(() => callback(null)).catch((error) => callback(error));
-      return;
-    }
+    // Dimmer keeps a light in white mode; a pending colour change reads the new brightness when it is sent
     this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].bri_cmd_t,
       Math.round(Number(value) / 100 * this.briScale()).toString());
     callback(null);
