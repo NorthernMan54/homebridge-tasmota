@@ -859,7 +859,7 @@ As soon as any check succeeds, everything resets: checks go back to every minute
 # Protect Doorbell Trigger
 
 ```
-Backlog Template {"NAME":"Doorbell","GPIO":[0,0,0,0,257,256,0,0,0,0,0,0,0,0],"FLAG":0,"BASE":18}; PowerOnState 0; PulseTime1 10; PulseTime2 10; DeviceName Doorbell; FriendlyName1 Doorbell; FriendlyName2 Relay 2; SetOption59 1; Topic tasmota_%06X; SetOption57 1; Module 0
+Backlog Template {"NAME":"Doorbell","GPIO":[0,0,0,0,257,256,0,0,0,0,0,0,0,0],"FLAG":0,"BASE":18}; PowerOnState 0; PulseTime1 1; PulseTime2 1; DeviceName Doorbell; FriendlyName1 Doorbell; FriendlyName2 Relay 2; SetOption59 1; Topic tasmota_%06X; SetOption57 1; Module 0
 ```
 
 ## UniFi Protect: doorbell webhook alarm
