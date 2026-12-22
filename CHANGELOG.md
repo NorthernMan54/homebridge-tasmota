@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file. This project uses [Semantic Versioning](https://semver.org/).
 
 
-## Unreleased (0.2.4 beta)
+## 0.2.4 (2026-12-22)
 
 ### New
 - HomeKit Thermostat support for Home Assistant `climate` discovery (OpenMQTTGateway Dimplex Connex heater zones): heat only, 0-30 °C in 0.5 °C steps, setpoint changes sent once 500 ms after the last adjustment, current temperature from the gateway's BME280 when present
