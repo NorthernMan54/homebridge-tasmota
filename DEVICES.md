@@ -42,6 +42,11 @@
    * [Version 1 ( Uses node-red to monitor google.com and turn off the plug )](#version-1--uses-node-red-to-monitor-googlecom-and-turn-off-the-plug-)
    * [Version 2](#version-2)
    * [Version 3 - Do three checks before rebooting](#version-3---do-three-checks-before-rebooting)
+   * [Version 4 - Do three checks before rebooting](#version-4---do-three-checks-before-rebooting)
+   * [Restart timing](#restart-timing)
+      * [Restarts during an outage that doesn't fix itself](#restarts-during-an-outage-that-doesnt-fix-itself)
+* [Protect Doorbell Trigger](#protect-doorbell-trigger)
+   * [UniFi Protect: doorbell webhook alarm](#unifi-protect-doorbell-webhook-alarm)
 * [openMQTTGateway / Dimplex Connex heater zones](#openmqttgateway--dimplex-connex-heater-zones)
 <!--te-->
 
