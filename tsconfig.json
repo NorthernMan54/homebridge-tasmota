@@ -1,23 +1,26 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
-    "lib": [
-      "DOM",
-      "ES2022"
-    ],
-    "rootDir": "src",
-    "module": "ES2022",
-    "moduleResolution": "node",
-    "strict": true,
+    "rootDir": "./src",
+    "target": "esnext",
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "strict": false,
     "declaration": true,
-    "outDir": "dist",
+    "outDir": "./dist",
+    "removeComments": true,
     "sourceMap": true,
-    "allowSyntheticDefaultImports": true,
     "esModuleInterop": true,
-    "forceConsistentCasingInFileNames": true
+    "skipLibCheck": true,
+    "types": [
+      "vitest/globals"
+    ]
   },
-  "include": [
-    "eslint.config.js",
-    "src"
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/__mocks__",
+    "vitest.config.ts",
+    "dist"
   ]
 }

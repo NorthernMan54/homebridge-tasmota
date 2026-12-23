@@ -1,4 +1,37 @@
-import { findVal, normalizeMessage, renameKeys, replaceStringsInObject } from './utils';
+import { describe, expect, test } from 'vitest';
+import { findVal, isOmgSystemEntity, normalizeMessage, omgAccessoryInfo, renameKeys, replaceStringsInObject } from './utils.js';
+import type { TasmotaDiscoveryMessage } from './lib/TasmotaTypes.js';
+
+describe('isOmgSystemEntity', () => {
+  const omg = (mf: string | undefined, ids: string[] = ['240AC4EE7D34']) =>
+    ({ dev: { ids, mf } }) as unknown as TasmotaDiscoveryMessage;
+
+  test('matches OMG system entities', () => {
+    expect(isOmgSystemEntity(omg('OMG_community'), '240AC4EE7D34-disc')).toBe(true);
+    expect(isOmgSystemEntity(omg('OMG_community'), '240AC4EE7D34-BH1750-ftcd')).toBe(true);
+    expect(isOmgSystemEntity(omg('OMG_community'), '240AC4EE7D34-bme-altim')).toBe(true);
+    expect(isOmgSystemEntity(omg('OMG_community'), '240AC4EE7D34-discovery')).toBe(true);
+    expect(isOmgSystemEntity(omg('OMG_community'), '240AC4EE7D34-BH1750-lux')).toBe(false);
+    expect(isOmgSystemEntity(omg('OMG_community'), '240AC4EE7D34-tempc')).toBe(true);
+    expect(isOmgSystemEntity(omg('OMG_community'), '240AC4EE7D34-connexid')).toBe(true);
+  });
+
+  test('does not match OMG sensor entities', () => {
+    expect(isOmgSystemEntity(omg('OMG_community'), '240AC4EE7D34-bme-temp')).toBe(false);
+  });
+
+  test('does not match non-OMG devices', () => {
+    expect(isOmgSystemEntity(omg('Tasmota'), '240AC4EE7D34-tempc')).toBe(false);
+  });
+
+  test('does not match when dev.mf is missing', () => {
+    expect(isOmgSystemEntity(omg(undefined), '240AC4EE7D34-tempc')).toBe(false);
+  });
+
+  test('does not match a BLE sensor whose uniq_id prefix differs from dev.ids[0]', () => {
+    expect(isOmgSystemEntity(omg('OMG_community'), 'A4C138AABBCC-tempc')).toBe(false);
+  });
+});
 
 describe('normalizeMessage', () => {
   test('should handle fanFixed tasmotaType', () => {
@@ -95,6 +128,30 @@ describe('normalizeMessage', () => {
 
   // Add more tests for other scenarios...
 
+  test('should rename nested device keys (device -> dev, identifiers -> ids)', () => {
+    const message = {
+      unique_id: 'ABC123_switch',
+      name: 'My Switch',
+      state_topic: 'tele/tasmota/STATE',
+      device: {
+        identifiers: ['ABC123'],
+        model: 'Tasmota Switch',
+        manufacturer: 'Tasmota',
+        sw_version: '9.5.0',
+      },
+    };
+
+    const normalizedMessage = normalizeMessage(message);
+
+    expect(normalizedMessage.uniq_id).toBe('ABC123_switch');
+    expect(normalizedMessage.stat_t).toBe('tele/tasmota/STATE');
+    expect(normalizedMessage.dev).toBeDefined();
+    expect(normalizedMessage.dev.ids).toEqual(['ABC123']);
+    expect(normalizedMessage.dev.mdl).toBe('Tasmota Switch');
+    expect(normalizedMessage.dev.mf).toBe('Tasmota');
+    expect(normalizedMessage.dev.sw).toBe('9.5.0');
+  });
+
 });
 describe('renameKeys', () => {
   test('should rename keys in a single object', () => {
@@ -173,6 +230,38 @@ describe('renameKeys', () => {
     const renamedArr = renameKeys(arr, mapShortToLong);
 
     expect(renamedArr).toEqual(expectedArr);
+  });
+
+  test('should recursively rename keys in nested objects', () => {
+    const obj = {
+      unique_id: '123',
+      device: {
+        identifiers: ['ABC123'],
+        model: 'SwitchModel',
+        manufacturer: 'Tasmota',
+      },
+    };
+
+    const mapShortToLong = {
+      unique_id: 'uniq_id',
+      device: 'dev',
+      identifiers: 'ids',
+      model: 'mdl',
+      manufacturer: 'mf',
+    };
+
+    const expectedObj = {
+      uniq_id: '123',
+      dev: {
+        ids: ['ABC123'],
+        mdl: 'SwitchModel',
+        mf: 'Tasmota',
+      },
+    };
+
+    const renamedObj = renameKeys(obj, mapShortToLong);
+
+    expect(renamedObj).toEqual(expectedObj);
   });
 
   // Add more tests for other scenarios...
@@ -289,4 +378,18 @@ describe('findVal', () => {
 
   // Add more tests for other scenarios...
 
+});
+
+describe('omgAccessoryInfo', () => {
+  test('builds accessory information from an OMG device block', () => {
+    expect(omgAccessoryInfo({ dev: { ids: ['240AC4EE7D34'],
+      mf: 'OMG_community',
+      mdl: '["WebUI","BME280","CONNEX"]',
+      sw: 'v1.9.1-1-gf303e94e[feature/connex-gateway]' } } as any)).toEqual({
+      manufacturer: 'OMG_community', model: 'WebUI BME280 CONNEX', firmware: 'v1.9.1-1-gf303e94efeatureconnex-gateway' });
+  });
+  test('returns undefined without mf, mdl or sw, or for non-OMG devices', () => {
+    expect(omgAccessoryInfo({ dev: { ids: ['240AC4EE7D34'] } } as any)).toBeUndefined();
+    expect(omgAccessoryInfo({ dev: { ids: ['A'], mf: 'Tasmota', mdl: 'x', sw: '1' } } as any)).toBeUndefined();
+  });
 });

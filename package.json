@@ -1,8 +1,7 @@
 {
   "displayName": "Tasmota",
   "name": "homebridge-tasmota",
-  "version": "0.2.3",
-  "type": "module",
+  "version": "0.2.4",
   "description": "Homebridge plugin for Tasmota devices leveraging home assistant auto discovery.",
   "license": "Apache-2.0",
   "repository": {
@@ -17,14 +16,16 @@
     "node": ">=18"
   },
   "main": "dist/index.js",
+  "type": "module",
   "scripts": {
     "build": "rimraf ./dist && tsc",
     "document": "./gh-md-toc --hide-footer DEVICES.md",
-    "lint": "eslint --fix src/**.ts",
+    "lint": "eslint src/**.ts",
+    "lint:fix": "eslint --fix src/**.ts",
     "oldWatch": "npm run build && npm link && nodemon",
     "prepublishOnly": "npm run lint && npm run build",
-    "test": "rimraf ./dist && node --experimental-vm-modules node_modules/.bin/jest --detectOpenHandles",
-    "test-coverage": "jest --coverage",
+    "test": "vitest run",
+    "test-coverage": "vitest run --coverage",
     "watch": "nodemon"
   },
   "nodemonConfig": {
@@ -33,7 +34,7 @@
     ],
     "ext": "ts",
     "ignore": [],
-    "exec": "npm run build && DEBUG=-HAP-NodeJS:*,Tasmota* homebridge -U ./test/hbConfig -T -D -I -P .",
+    "exec": "npm run build && NODE_PATH=`pwd`:.. DEBUG=-HAP-NodeJS:*,-Tasmota* node ~/npm/lib/node_modules/homebridge-config-ui-x/dist/bin/hb-service.js run --stdout -U ./test/hbConfig -T -D -I -P ./",
     "signal": "SIGTERM",
     "env": {
       "NODE_OPTIONS": "--trace-warnings"
@@ -53,24 +54,29 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
-    "@jest/globals": "^30.2.0",
+    "@swc/core": "^1.15.40",
     "@types/debug": "^4.1.12",
+    "@types/node": "^24.10.1",
+    "@types/nunjucks": "^3.2.6",
     "@typescript-eslint/eslint-plugin": "^8.47.0",
     "@typescript-eslint/parser": "^8.47.0",
+    "@vitest/coverage-v8": "^4.1.7",
     "eslint": "^9.39.1",
     "eslint-plugin-import": "^2.32.0",
     "eslint-plugin-import-newlines": "^1.4.0",
-    "eslint-plugin-jest": "^29.2.0",
     "eslint-plugin-sort-exports": "^0.9.1",
-    "@types/jest": "^30.0.0",
-    "@types/node": "^24.10.1",
-    "@types/nunjucks": "^3.2.6",
-    "homebridge": "^2.0.0-beta.0",
-    "jest": "^30.2.0",
+    "homebridge": "^2.0.2",
     "nodemon": "^3.1.11",
     "rimraf": "^6.1.2",
-    "ts-jest": "^29.4.5",
-    "typescript": "^5.9.3"
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3",
+    "unplugin-swc": "^1.5.9",
+    "vitest": "^4.1.7"
   },
-  "homepage": "https://github.com/NorthernMan54/homebridge-tasmota#readme"
+  "homepage": "https://github.com/NorthernMan54/homebridge-tasmota#readme",
+  "allowScripts": {
+    "fsevents@2.3.3": true,
+    "unrs-resolver@1.11.1": true,
+    "@swc/core@1.15.40": true
+  }
 }

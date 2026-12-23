@@ -78,6 +78,10 @@ export class tasmotaSwitchService extends TasmotaService {
         value = this.parseValue(this.accessory.context.device[this.uniq_id].val_tpl, value);
       }
 
+      if (this.isMissing(value, topic)) {
+        return;
+      }
+
       if (typeof this.accessory.context.device[this.uniq_id].pl_on === 'boolean') {
         value = isTrue(value);
       } else {

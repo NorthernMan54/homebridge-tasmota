@@ -12,6 +12,10 @@ import { tasmotaPlatform } from './tasmotaPlatform.js';
 
 const debug = createDebug('Tasmota:Service');
 
+// Initialize nunjucks global config once at module level
+nunjucks.installJinjaCompat();
+nunjucks.configure({ autoescape: true });
+
 /**
  * Platform Accessory
  * An instance of this class is created for each accessory your platform registers
@@ -48,7 +52,6 @@ export class TasmotaService {
     // Home Assistant device template filters
 
     this.nunjucksEnvironment.addFilter('is_defined', (val, cb) => {
-      // console.log('is_defined', val, cb);
       if (val || val === 0) {
         cb(null, val);
       } else {
@@ -56,16 +59,7 @@ export class TasmotaService {
       }
     }, true);
 
-    function float(val: string) {
-      return (Number.parseFloat(val));
-    }
-
-    this.nunjucksEnvironment.addGlobal('float', float);
-
-    nunjucks.installJinjaCompat();
-    nunjucks.configure({
-      autoescape: true,
-    });
+    this.nunjucksEnvironment.addGlobal('float', (val: string) => Number.parseFloat(val));
   }
 
   enableFakegato() {
@@ -93,17 +87,26 @@ export class TasmotaService {
         this.platform.log.debug('Creating statusUpdate listener for %s %s', this.accessory.context.device[this.uniq_id].stat_t,
           this.accessory.context.device[this.uniq_id].name);
         this.statusSubscribe = { event: this.accessory.context.device[this.uniq_id].stat_t, callback: this.statusUpdate.bind(this) };
-        this.platform.mqttHost.on(this.accessory.context.device[this.uniq_id].stat_t, this.statusUpdate.bind(this));
+        // Register the stored callback so removing this service removes only its own listener
+        this.platform.mqttHost.on(this.statusSubscribe.event, this.statusSubscribe.callback);
         this.platform.mqttHost.statusSubscribe(this.accessory.context.device[this.uniq_id].stat_t);
       }
       if (this.accessory.context.device[this.uniq_id].avty_t) {
         this.availabilitySubscribe = { event: this.accessory.context.device[this.uniq_id].avty_t, callback: this.availabilityUpdate.bind(this) };
-        this.platform.mqttHost.on(this.accessory.context.device[this.uniq_id].avty_t, this.availabilityUpdate.bind(this));
+        this.platform.mqttHost.on(this.availabilitySubscribe.event, this.availabilitySubscribe.callback);
         this.platform.mqttHost.availabilitySubscribe(this.accessory.context.device[this.uniq_id].avty_t);
       } else {
         this.platform.log.warn('Warning: Availability not supported for: %s', this.accessory.context.device[this.uniq_id].name);
       }
     }
+  }
+
+  /**
+   * Called when the service is removed. Subclasses with timers override this and call super.
+   */
+
+  cleanup() {
+    // Subscriptions are removed by the platform
   }
 
   deviceClassToHKCharacteristic(device_class: string) {
@@ -120,7 +123,6 @@ export class TasmotaService {
       case '_energy_total': // Total Kilowatts
       case '-dt24-watt-hour':
         return (this.platform.CustomCharacteristics.TotalConsumption);
-        break;
     }
   }
 
@@ -128,10 +130,10 @@ export class TasmotaService {
     // Get current status for accessory/service on startup
     // Wild cards in topic break this
 
-    if (this.accessory.context.device[this.uniq_id].stat_t && !this.accessory.context.device[this.uniq_id].stat_t.match('/\+|#/g')) {
-      const teleperiod = `${this.accessory.context.device[this.uniq_id].stat_t.substr(0,
-        this.accessory.context.device[this.uniq_id].stat_t.lastIndexOf('/') + 1).replace('tele', 'cmnd')}teleperiod`;
-      this.platform.mqttHost.sendMessage(teleperiod, this.platform.teleperiod.toString());
+    if (this.accessory.context.device[this.uniq_id].stat_t && !this.accessory.context.device[this.uniq_id].stat_t.match(/[+#]/)) {
+      const statTopic: string = this.accessory.context.device[this.uniq_id].stat_t;
+      // teleperiod is sent once per device from tasmotaPlatform after the _status message is processed
+      debug('refresh: statTopic %s', statTopic);
     }
   }
 
@@ -142,6 +144,10 @@ export class TasmotaService {
 
     try {
       let value = this.parseValue(this.accessory.context.device[this.uniq_id].val_tpl, message.toString());
+
+      if (this.isMissing(value, topic)) {
+        return;
+      }
 
       // Sensor value tweaks or adjustments needed for homekit
 
@@ -187,8 +193,12 @@ export class TasmotaService {
    */
 
   availabilityUpdate(topic: string, message: Buffer) {
-    // debug("availabilityUpdate", this, topic, message.toString());
-    this.platform.log.info('Marking accessory \'%s\' to %s', this.service?.displayName, message.toString());
+    // Only log once per physical device — every service subscribes to the same avty_t topic
+    // so we suppress duplicates by only logging from the first registered service for this accessory.
+    const deviceKeys = Object.keys(this.accessory.context.device ?? {});
+    if (deviceKeys[0] === this.uniq_id) {
+      this.platform.log.info('Marking accessory \'%s\' to %s', this.accessory.displayName, message.toString());
+    }
 
     if (message.toString() === this.accessory.context.device[this.uniq_id].pl_not_avail) {
       const availability: Nullable<CharacteristicValue> | Error = new Error(`${this.accessory.displayName} ${message.toString()}`);
@@ -204,6 +214,19 @@ export class TasmotaService {
   delta(value1: Nullable<CharacteristicValue> | undefined, value2: Nullable<CharacteristicValue> | undefined) {
     // debug("delta", (parseInt(value1) !== parseInt(value2)));
     return (Number.parseInt(String(value1)) !== Number.parseInt(String(value2)));
+  }
+
+  /**
+   * True when a message didn't include the value, so the last known state should be kept.
+   * parseValue returns an empty string when the key is absent or null, or the message can't be parsed.
+   */
+
+  protected isMissing(value: unknown, topic: string): boolean {
+    if (value === undefined || value === null || String(value).trim() === '') {
+      this.platform.log.debug('No value for \'%s\' in message on \'%s\', keeping the last state', this.service?.displayName, topic);
+      return true;
+    }
+    return false;
   }
 
   parseValue(valueTemplate: string, value: string): string {

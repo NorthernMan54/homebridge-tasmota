@@ -1,21 +1,7 @@
 
-export interface Message {
-  tasmotaType?: string;
-  cmd_t?: string;
-  stat_t?: string;
-  uniq_id?: string;
-  dev_cla?: string;
-  pl_on?: string;
-  pl_off?: string;
-  payload_high_speed?: string;
-  payload_medium_speed?: string;
-  payload_low_speed?: string;
-  val_tpl?: string;
-  bri_val_tpl?: string;
-  speeds?: string[];
+import { TasmotaDeviceInfo, TasmotaDiscoveryMessage } from './lib/TasmotaTypes.js';
 
-  [key: string]: any; // Allow additional properties
-}
+export type { TasmotaDeviceInfo, TasmotaDiscoveryMessage };
 
 
 export function renameKeys<T extends Record<string, any>>(
@@ -26,7 +12,9 @@ export function renameKeys<T extends Record<string, any>>(
   let result: any;
 
   if (Array.isArray(obj)) {
-    result = obj.map((item) => renameKeys(item, mapShortToLong));
+    result = obj.map((item) =>
+      item && typeof item === 'object' ? renameKeys(item, mapShortToLong) : item,
+    );
   } else {
 
     result = {} as Record<string, any>;
@@ -38,13 +26,12 @@ export function renameKeys<T extends Record<string, any>>(
         // Get the value
         const value = obj[key];
 
-        // Recursively handle nested objects or arrays
+        // Recursively handle nested plain objects or arrays, and assign the renamed result
         if (value && typeof value === 'object') {
-          renameKeys(value, mapShortToLong);
+          result[destKey] = renameKeys(value, mapShortToLong);
+        } else {
+          result[destKey] = value;
         }
-
-        // Assign the value to the new key
-        result[destKey] = value;
       }
     }
   }
@@ -101,7 +88,7 @@ export function replaceStringsInObject(
 
 /* The various Tasmota firmware's have a slightly different flavors of the message. */
 
-export function normalizeMessage(message: Message): Message {
+export function normalizeMessage(message: TasmotaDiscoveryMessage): TasmotaDiscoveryMessage {
   // Handle specific tasmotaType cases
   if (message.tasmotaType === 'fanFixed') {
     message = {
@@ -145,11 +132,11 @@ export function normalizeMessage(message: Message): Message {
   };
 
   // Rename keys in the message
-  message = renameKeys(message, translation);
+  message = renameKeys(message, translation) as TasmotaDiscoveryMessage;
 
   // Replace placeholders in the message
   if (message['~']) {
-    message = replaceStringsInObject(message, '~', message['~']);
+    message = replaceStringsInObject(message as Record<string, any>, '~', message['~'] as string) as TasmotaDiscoveryMessage;
   }
 
   // Validate MQTT topic uniqueness
@@ -180,6 +167,21 @@ export function normalizeMessage(message: Message): Message {
   return message;
 }
 
+
+/*
+ * True when a discovery message describes an OpenMQTTGateway system entity
+ * (connectivity, auto discovery switch, memory, network, restart/erase buttons...).
+ * The uniq_id must be exactly `<dev.ids[0]>-<suffix>` so that sensor entities
+ * merely ending in a similar suffix are not matched.
+ */
+export function isOmgSystemEntity(message: TasmotaDiscoveryMessage, uniq_id: string): boolean {
+  const id = message.dev?.ids?.[0];
+  if (message.dev?.mf !== 'OMG_community' || !id) {
+    return false;
+  }
+  const match = /-(connectivity|disc|freemem|ip|rssi|uptime|tempc|connexid|restart|erase|discovery|BH1750-ftcd|BH1750-wm2|bme-altift|bme-altim)$/.exec(uniq_id);
+  return match !== null && uniq_id === `${id}-${match[1]}`;
+}
 
 export function findVal<T>(object: Record<string, any>, key: string): T | undefined {
   let value: T | undefined;
@@ -322,4 +324,31 @@ export function HSBtoTasmota(h: number, s: number, b: number) {
   return (
     hsb
   );
+}
+
+/**
+ * Accessory information from an OpenMQTTGateway discovery message's device block,
+ * or undefined when the message isn't from OMG or lacks the manufacturer, model or version.
+ * OMG sends its module list as the model, e.g. '["WebUI","BME280"]' -> 'WebUI BME280'.
+ */
+export function omgAccessoryInfo(message: TasmotaDiscoveryMessage):
+  { manufacturer: string; model: string; firmware: string } | undefined {
+  const dev = message.dev;
+  if (dev?.mf !== 'OMG_community' || !dev.mdl || !dev.sw) {
+    return undefined;
+  }
+  let model = dev.mdl;
+  try {
+    const modules = JSON.parse(dev.mdl);
+    if (Array.isArray(modules)) {
+      model = modules.join(' ');
+    }
+  } catch {
+    // not a JSON list, use as is
+  }
+  return {
+    manufacturer: dev.mf.replace(/[^-\w ]/g, ''),
+    model: model.replace(/[^-\w ]/g, '').trim() || 'OpenMQTTGateway',
+    firmware: dev.sw.replace(/[^-\w. ]/g, ''),
+  };
 }

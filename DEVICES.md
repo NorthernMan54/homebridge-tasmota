@@ -9,11 +9,11 @@
    * [configuration override of discovery object to create a FAN ( post version 0.1.0 )](#configuration-override-of-discovery-object-to-create-a-fan--post-version-010-)
    * [configuration override of discovery object to create a FAN ( pre version 0.1.0 )](#configuration-override-of-discovery-object-to-create-a-fan--pre-version-010-)
    * [Slave a FEIT Wifi Dimmer Wall Switch to an iFan as a light switch](#slave-a-feit-wifi-dimmer-wall-switch-to-an-ifan-as-a-light-switch)
-* [BME280 Temperature Sensor - <a href="docs/MCUIOT.md">MCUIOT</a>](docs/MCUIOT.md)
-* [DHT11 Temperature Sensor - <a href="docs/MCUIOT.md">MCUIOT</a>](docs/MCUIOT.md)
+* [BME280 Temperature Sensor - MCUIOT](#bme280-temperature-sensor---mcuiot)
+* [DHT11 Temperature Sensor - MCUIOT](#dht11-temperature-sensor---mcuiot)
 * [Water Leak Sensor with On/Off control](#water-leak-sensor-with-onoff-control)
-   * [LEAK Tasmota configuration - <a href="docs/MCUIOT.md#dht-yl">DHT11</a>](docs/MCUIOT.md#dht-yl)
-   * [Leak Tasmota configuration - <a href="docs/MCUIOT.md#dht-yl">BME280</a>](docs/MCUIOT.md#dht-yl)
+   * [LEAK Tasmota configuration - DHT11](#leak-tasmota-configuration---dht11)
+   * [Leak Tasmota configuration - BME280](#leak-tasmota-configuration---bme280)
 * [Motion + BME280 Temperature Sensor](#motion--bme280-temperature-sensor)
 * [PIR Motion + BME280 Temperature Sensor + BH1750 Lux Illuminance Sensor](#pir-motion--bme280-temperature-sensor--bh1750-lux-illuminance-sensor)
 * [ZMAi-90 Current Sensor Switch](#zmai-90-current-sensor-switch)
@@ -33,6 +33,7 @@
 * [Valor Fireplace Remote ( 315 Mhz )](#valor-fireplace-remote--315-mhz-)
 * [Treatlife DS03 Fan Controller and Light Dimmer](#treatlife-ds03-fan-controller-and-light-dimmer)
 * [Greeni GNC-SW003-199](#greeni-gnc-sw003-199)
+   * [Always on Powerbar - Turns on after 30 seconds](#always-on-powerbar---turns-on-after-30-seconds)
 * [OpenMQTTGateway devices](#openmqttgateway-devices)
 * [Hampton Bay Light](#hampton-bay-light)
 * [Hampton Bay FAN](#hampton-bay-fan)
@@ -41,6 +42,7 @@
    * [Version 1 ( Uses node-red to monitor google.com and turn off the plug )](#version-1--uses-node-red-to-monitor-googlecom-and-turn-off-the-plug-)
    * [Version 2](#version-2)
    * [Version 3 - Do three checks before rebooting](#version-3---do-three-checks-before-rebooting)
+* [openMQTTGateway / Dimplex Connex heater zones](#openmqttgateway--dimplex-connex-heater-zones)
 <!--te-->
 
 # My standard config after setting name and device configuration <!-- omit in toc -->
@@ -879,3 +881,12 @@ In UniFi Protect, go to **Alarm Manager → Create Alarm**.
 4. **Method:** Choose `GET`, which may be under **Advanced Settings**. `POST` also worked when I tested relay 1.
 5. **Headers and authentication:** Leave these empty.
 6. **Save and test:** Save it, then use the test button if there is one, or press the doorbell.
+
+# openMQTTGateway / Dimplex Connex heater zones
+
+Requires the `esp32dev-connex` OpenMQTTGateway build. Each zone the gateway has used appears as a HomeKit Thermostat; all zones share one accessory.
+
+- Heat only: the heaters have no off command, so set 0 or 5 °C instead.
+- Target temperature 0-30 °C in 0.5 °C steps; changes are sent once, 500 ms after the last adjustment.
+- Current temperature comes from the gateway's BME280 when fitted, otherwise it shows the last setpoint.
+- Learn and Pair stay MQTT-only and are not exposed in HomeKit.

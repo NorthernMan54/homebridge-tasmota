@@ -38,23 +38,7 @@ export class tasmotaLightService extends TasmotaService {
       this.characteristic = this.service?.getCharacteristic(this.platform.Characteristic.On)
         .on('set', this.setOn.bind(this)); // SET - bind to the `setOn` method below
       // .on('get', this.getOn.bind(this));               // GET - bind to the `getOn` method below
-
-      if (accessory.context.device[this.uniq_id].stat_t) {
-        debug('Creating statusUpdate listener for', accessory.context.device[this.uniq_id].stat_t);
-        this.statusSubscribe = { event: accessory.context.device[this.uniq_id].stat_t, callback: this.statusUpdate.bind(this) };
-        this.platform.mqttHost.on(accessory.context.device[this.uniq_id].stat_t, this.statusUpdate.bind(this));
-        this.platform.mqttHost.statusSubscribe(accessory.context.device[this.uniq_id].stat_t);
-      }
-
-      if (accessory.context.device[this.uniq_id].avty_t) {
-        this.availabilitySubscribe = {
-          event: accessory.context.device[this.uniq_id].avty_t,
-          callback:
-            this.availabilityUpdate.bind(this),
-        };
-        this.platform.mqttHost.on(accessory.context.device[this.uniq_id].avty_t, this.availabilityUpdate.bind(this));
-        this.platform.mqttHost.availabilitySubscribe(accessory.context.device[this.uniq_id].avty_t);
-      }
+      // Status and availability subscriptions are made once by enableStatus() below
     }
 
     // Does the lightbulb include a brightness characteristic
@@ -202,35 +186,41 @@ export class tasmotaLightService extends TasmotaService {
         value = this.parseValue(this.accessory.context.device[this.uniq_id].val_tpl, message.toString());
       }
       // debug('val_tpl', this.accessory.context.device[this.uniq_id].stat_val_tpl);
-      if (this.service?.getCharacteristic(this.platform.Characteristic.On).value !== (value
-        === this.accessory.context.device[this.uniq_id].pl_on)) {
-        // Use debug logging for no change updates, and info when a change occurred
+      if (!this.isMissing(value, topic)) {
+        if (this.service?.getCharacteristic(this.platform.Characteristic.On).value !== (value
+          === this.accessory.context.device[this.uniq_id].pl_on)) {
+          // Use debug logging for no change updates, and info when a change occurred
 
-        this.platform.log.info('Updating \'%s\' to %s', this.accessory.displayName, value);
-      } else {
-        this.platform.log.debug('Updating \'%s\' to %s', this.accessory.displayName, value);
+          this.platform.log.info('Updating \'%s\' to %s', this.accessory.displayName, value);
+        } else {
+          this.platform.log.debug('Updating \'%s\' to %s', this.accessory.displayName, value);
+        }
+        this.service?.getCharacteristic(this.platform.Characteristic.On).updateValue((value
+          === this.accessory.context.device[this.uniq_id].pl_on));
       }
-      this.service?.getCharacteristic(this.platform.Characteristic.On).updateValue((value
-        === this.accessory.context.device[this.uniq_id].pl_on));
 
       // Update brightness if supported
 
       if (this.accessory.context.device[this.uniq_id].bri_val_tpl) {
         // Use debug logging for no change updates, and info when a change occurred
-        const bri_val = this.parseValue(this.accessory.context.device[this.uniq_id].bri_val_tpl, message.toString());
+        const raw_bri = this.parseValue(this.accessory.context.device[this.uniq_id].bri_val_tpl, message.toString());
 
-        if (this.service?.getCharacteristic(this.platform.Characteristic.Brightness).value !== bri_val) {
-          this.platform.log.info('Updating \'%s\' Brightness to %s', this.accessory.displayName, bri_val);
-        } else {
-          this.platform.log.debug('Updating \'%s\' Brightness to %s', this.accessory.displayName, bri_val);
+        if (!this.isMissing(raw_bri, topic)) {
+          const bri_val = Math.min(100, Math.max(0, Math.round(Number(raw_bri) / this.briScale() * 100)));
+          if (this.service?.getCharacteristic(this.platform.Characteristic.Brightness).value !== bri_val) {
+            this.platform.log.info('Updating \'%s\' Brightness to %s', this.accessory.displayName, bri_val);
+          } else {
+            this.platform.log.debug('Updating \'%s\' Brightness to %s', this.accessory.displayName, bri_val);
+          }
+
+          this.service?.getCharacteristic(this.platform.Characteristic.Brightness).updateValue(bri_val);
         }
-
-        this.service?.getCharacteristic(this.platform.Characteristic.Brightness).updateValue(bri_val);
       }
 
       // Update color settings RGB
 
-      if (this.accessory.context.device[this.uniq_id].rgb_stat_t) {
+      if (this.accessory.context.device[this.uniq_id].rgb_stat_t
+        && !this.isMissing(this.parseValue(this.accessory.context.device[this.uniq_id].rgb_val_tpl, message.toString()), topic)) {
         debug('RGB->HSL RGB(%s,%s,%s) HSB(%s) From Tasmota HSB(%s)',
           this.parseValue(this.accessory.context.device[this.uniq_id].rgb_val_tpl, message.toString()).split(',')[0],
           this.parseValue(this.accessory.context.device[this.uniq_id].rgb_val_tpl, message.toString()).split(',')[1],
@@ -265,7 +255,8 @@ export class tasmotaLightService extends TasmotaService {
 
       // Update color settings HSB
 
-      if (this.accessory.context.device[this.uniq_id].hs_stat_t) {
+      if (this.accessory.context.device[this.uniq_id].hs_stat_t
+        && !this.isMissing(this.parseValue(this.accessory.context.device[this.uniq_id].hs_val_tpl, message.toString()), topic)) {
         debug('HSB(%s) From Tasmota HSB(%s)', this.parseValue(this.accessory.context.device[this.uniq_id].hs_val_tpl, message.toString()),
           JSON.parse(message.toString()).HSBColor);
 
@@ -304,32 +295,38 @@ export class tasmotaLightService extends TasmotaService {
 
         const clr_temp = this.parseValue(this.accessory.context.device[this.uniq_id].clr_temp_val_tpl, message.toString());
 
-        if (this.service?.getCharacteristic(this.platform.Characteristic.ColorTemperature).value !== clr_temp) {
-          this.platform.log.info('Updating \'%s\' ColorTemperature to %s', this.accessory.displayName, clr_temp);
-        } else {
-          this.platform.log.debug('Updating \'%s\' ColorTemperature to %s', this.accessory.displayName, clr_temp);
-        }
+        if (!this.isMissing(clr_temp, topic)) {
+          if (this.service?.getCharacteristic(this.platform.Characteristic.ColorTemperature).value !== clr_temp) {
+            this.platform.log.info('Updating \'%s\' ColorTemperature to %s', this.accessory.displayName, clr_temp);
+          } else {
+            this.platform.log.debug('Updating \'%s\' ColorTemperature to %s', this.accessory.displayName, clr_temp);
+          }
 
-        this.service?.getCharacteristic(this.platform.Characteristic.ColorTemperature).updateValue(clr_temp);
+          this.service?.getCharacteristic(this.platform.Characteristic.ColorTemperature).updateValue(clr_temp);
+        }
       }
 
       // RGB Lights that support effects
 
       if (this.platform.config.effects && this.accessory.context.device[this.uniq_id].fx_cmd_t) {
-        this.TVservice?.getCharacteristic(this.platform.Characteristic.Active).updateValue((value
-          === this.accessory.context.device[this.uniq_id].pl_on
-          ? 1
-          : 0));
+        if (!this.isMissing(value, topic)) {
+          this.TVservice?.getCharacteristic(this.platform.Characteristic.Active).updateValue((value
+            === this.accessory.context.device[this.uniq_id].pl_on
+            ? 1
+            : 0));
+        }
 
         const effects = this.parseValue(this.accessory.context.device[this.uniq_id].fx_val_tpl, message.toString());
 
-        if (this.TVservice?.getCharacteristic(this.platform.Characteristic.ActiveIdentifier).value !== effects) {
-          this.platform.log.info('Updating \'%s\' Effects Scheme to %s', this.accessory.displayName, effects);
-        } else {
-          this.platform.log.debug('Updating \'%s\' Effects Scheme to %s', this.accessory.displayName, effects);
-        }
+        if (!this.isMissing(effects, topic)) {
+          if (this.TVservice?.getCharacteristic(this.platform.Characteristic.ActiveIdentifier).value !== effects) {
+            this.platform.log.info('Updating \'%s\' Effects Scheme to %s', this.accessory.displayName, effects);
+          } else {
+            this.platform.log.debug('Updating \'%s\' Effects Scheme to %s', this.accessory.displayName, effects);
+          }
 
-        this.TVservice?.getCharacteristic(this.platform.Characteristic.ActiveIdentifier).updateValue(effects);
+          this.TVservice?.getCharacteristic(this.platform.Characteristic.ActiveIdentifier).updateValue(effects);
+        }
       }
     } catch (err: unknown) {
       this.platform.log.error('ERROR: Message Parse Error', topic, message.toString());
@@ -346,9 +343,17 @@ export class tasmotaLightService extends TasmotaService {
     callback(null);
   }
 
+  // Brightness scale of the device (HA bri_scl, default 255; Tasmota sends 100)
+  private briScale(): number {
+    const scale = Number(this.accessory.context.device[this.uniq_id].bri_scl);
+    return scale > 0 ? scale : 255;
+  }
+
   setBrightness(value: CharacteristicValue, callback: CharacteristicSetCallback) {
     this.platform.log.info('%s Set Characteristic Brightness ->', this.accessory.displayName, value);
-    this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].bri_cmd_t, value.toString());
+    // Dimmer keeps a light in white mode; a pending colour change reads the new brightness when it is sent
+    this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].bri_cmd_t,
+      Math.round(Number(value) / 100 * this.briScale()).toString());
     callback(null);
   }
 
@@ -356,9 +361,6 @@ export class tasmotaLightService extends TasmotaService {
     this.platform.log.info('%s Set Characteristic Hue ->', this.accessory.displayName, value);
     if (this.update) {
       this.update.put({
-        oldHue: this.service?.getCharacteristic(this.platform.Characteristic.Hue).value,
-        oldSaturation: this.service?.getCharacteristic(this.platform.Characteristic.Saturation).value,
-        oldBrightness: this.service?.getCharacteristic(this.platform.Characteristic.Brightness).value,
         newHue: value,
       }).then(() => {
         // debug("setTargetTemperature", this, thermostat);
@@ -373,9 +375,6 @@ export class tasmotaLightService extends TasmotaService {
     this.platform.log.info('%s Set Characteristic Saturation ->', this.accessory.displayName, value);
     if (this.update) {
       this.update.put({
-        oldHue: this.service?.getCharacteristic(this.platform.Characteristic.Hue).value,
-        oldSaturation: this.service?.getCharacteristic(this.platform.Characteristic.Saturation).value,
-        oldBrightness: this.service?.getCharacteristic(this.platform.Characteristic.Brightness).value,
         newSaturation: value,
       }).then(() => {
         // debug("setTargetTemperature", this, thermostat);
@@ -405,6 +404,7 @@ class ChangeHSB {
   private timeout: NodeJS.Timeout | null;
   private accessory: PlatformAccessory;
   private readonly uniq_id: string;
+  private light: any;
 
 
   constructor(accessory: PlatformAccessory, that: any) {
@@ -416,6 +416,7 @@ class ChangeHSB {
     this.waitTimeUpdate = 100; // wait 100ms before processing change
     this.timeout = null;
     this.platform = that.platform;
+    this.light = that;
   }
 
 
@@ -432,21 +433,23 @@ class ChangeHSB {
 
       if (!this.timeout) {
         this.timeout = setTimeout(() => {
+          // Unchanged values come from the characteristics when the command is sent, not when it was queued
+          const C = this.platform.Characteristic;
+          const current = (c: any) => this.light.service?.getCharacteristic(c).value;
+          const hue = Number(this.desiredState.newHue ?? current(C.Hue));
+          const sat = Number(this.desiredState.newSaturation ?? current(C.Saturation));
+          const bri = Number(this.desiredState.newBrightness ?? current(C.Brightness));
           debug('put start %s', this.desiredState);
-          debug('HSL->RGB', ScaledHSVtoRGB(Number(this.desiredState.newHue ?? this.desiredState.oldHue),
-            Number(this.desiredState?.newSaturation ?? this.desiredState?.oldSaturation), 50).toString());
+          debug('HSL->RGB', ScaledHSVtoRGB(hue, sat, 50).toString());
 
           if (this.accessory.context.device[this.uniq_id].rgb_cmd_t) {
             this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].rgb_cmd_t,
-              ScaledHSVtoRGB(Number(this.desiredState.newHue ?? this.desiredState.oldHue),
-                Number(this.desiredState?.newSaturation ?? this.desiredState?.oldSaturation), 50).toString());
+              ScaledHSVtoRGB(hue, sat, 50).toString());
           }
 
           if (this.accessory.context.device[this.uniq_id].hs_cmd_t) {
             this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].hs_cmd_t,
-              HSBtoTasmota(Number(this.desiredState.newHue ?? this.desiredState.oldHue),
-                Number(this.desiredState?.newSaturation ?? this.desiredState?.oldSaturation),
-                Number(this.desiredState?.newBrightness ?? this.desiredState?.oldBrightness)).toString());
+              HSBtoTasmota(hue, sat, bri).toString());
           }
 
           for (const d of this.deferrals) {

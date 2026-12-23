@@ -3,6 +3,7 @@ import fakegato from 'fakegato-history';
 import {
   API,
   Characteristic,
+  CharacteristicSetCallback,
   DynamicPlatformPlugin,
   Logger,
   PlatformAccessory,
@@ -13,14 +14,16 @@ import { EveHomeKitTypes } from 'homebridge-lib/EveHomeKitTypes';
 // Local methods
 
 import { Mqtt } from './lib/Mqtt.js';
+import { TasmotaDiscoveryMessage } from './lib/TasmotaTypes.js';
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js';
 import { tasmotaBinarySensorService } from './tasmotaBinarySensorService.js';
+import { tasmotaClimateService } from './tasmotaClimateService.js';
 import { tasmotaFanService } from './tasmotaFanService.js';
 import { tasmotaGarageService } from './tasmotaGarageService.js';
 import { tasmotaLightService } from './tasmotaLightService.js';
 import { tasmotaSensorService } from './tasmotaSensorService.js';
 import { tasmotaSwitchService } from './tasmotaSwitchService.js';
-import { findVal, normalizeMessage } from './utils.js';
+import { findVal, isOmgSystemEntity, normalizeMessage, omgAccessoryInfo } from './utils.js';
 const debug = createDebug('Tasmota:platform');
 
 /**
@@ -36,15 +39,16 @@ interface DiscoveryTopicMap {
   uuid: string
 }
 
-
-
 type TasmotaService =
   tasmotaGarageService |
   tasmotaSwitchService |
   tasmotaLightService |
   tasmotaSensorService |
   tasmotaBinarySensorService |
-  tasmotaFanService;
+  tasmotaFanService |
+  tasmotaClimateService;
+
+
 
 
 /**
@@ -65,6 +69,14 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
   public readonly services: Record<string, TasmotaService> = {};
 
   private discoveryTopicMap: DiscoveryTopicMap[] = [];
+
+  // Debounced discovery buffering: collect all messages for a device before processing
+  private pendingDiscovery: Map<string, Array<{ topic: string; config: TasmotaDiscoveryMessage }>> = new Map();
+  private pendingTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
+  public discoveryDebounce: number;
+
+  // Track devices for which the teleperiod command has already been sent (once per device)
+  private teleperiodSent: Set<string> = new Set();
 
   public mqttHost: Mqtt;
   // Auto removal of non responding devices
@@ -94,6 +106,7 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
     this.cleanup = (this.config.cleanup !== undefined ? this.config.cleanup : 24); // #46
     this.debug = this.config.debug || false;
     this.teleperiod = this.config.teleperiod || 300;
+    this.discoveryDebounce = this.config.discoveryDebounce ?? 250;
 
     if (this.debug) {
       let namespaces = createDebug.disable();
@@ -106,32 +119,6 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
       }
       // this.log("DEBUG-2", namespaces);
       createDebug.enable(namespaces);
-    }
-
-    if (this.config.override) {
-      interface Injection {
-        key: string
-
-        value: any
-      }
-      interface Injections {
-        topic: string
-        injection: Injection[]
-      }
-      const injections: Injections[] = [];
-      Object.keys(this.config.override).forEach((topic) => {
-        const inject: Injection[] = [];
-        Object.entries(this.config.override[topic]).forEach(
-          ([key, value]) => {
-            // debug("topic: %s, key: %s, value: %s", topic, key, value);
-            const injection: Injection = { key, value };
-            inject.push(injection);
-          },
-        );
-        injections.push({ topic, injection: inject });
-      });
-      // debug('This is your override reformated to injections.');
-      // debug('"injections": %s\n', JSON.stringify(injections, null, 2));
     }
 
     // When this event is fired it means Homebridge has restored all cached accessories from disk.
@@ -268,197 +255,244 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
     });
 
     this.mqttHost.on('Discovered', (topic, config) => {
-      // generate a unique id for the accessory this should be generated from
-      // something globally unique, but constant, for example, the device serial
-      // number or MAC address
-
-      // debug('topic', topic);
-      // debug('filter', this.config.filter);
-      // debug('filterList', this.config.filterList);
       if (this.isTopicAllowed(topic, this.config.filter, this.config.filterAllow, this.config.filterDeny)) {
-        let message = normalizeMessage(config);
-        debug('normalizeMessage ->', message);
-        if (message.dev?.ids?.[0]) {
-          const identifier = message.dev.ids[0]; // Unique per accessory
-          const uniq_id: string = message.uniq_id as string; // Unique per service
-
-          message = this.discoveryOveride(uniq_id, message);
-          debug('Discovered ->', topic, config.name, message);
-          const uuid = this.api.hap.uuid.generate(identifier);
-
-          // see if an accessory with the same uuid has already been registered and restored from
-          // the cached devices we stored in the `configureAccessory` method above
-          const existingAccessory = this.accessories.find(accessory => accessory.UUID === uuid);
-
-
-          if (existingAccessory) {
-            // the accessory already exists
-
-            this.log.info('Found existing accessory: %s - %s', message.name, uniq_id);
-            // if you need to update the accessory.context then you should run `api.updatePlatformAccessories`. eg.:
-            // existingAccessory.context.device = device;
-            // this.api.updatePlatformAccessories([existingAccessory]);
-
-            // create the accessory handler for the restored accessory
-            // this is imported from `platformAccessory.ts`
-
-            // existingAccessory.context.mqttHost = mqttHost;
-            existingAccessory.context.device[uniq_id] = message;
-            existingAccessory.context.identifier = identifier;
-
-            this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-
-            if (this.services[uniq_id]) {
-              this.log.warn('Restoring existing service from cache:', message.name);
-              this.services[uniq_id].refresh();
-              switch (message.tasmotaType) {
-                case 'sensor':
-                  if (!message.dev_cla) { // This is the device status topic
-                    this.discoveryTopicMap[topic] = { topic, type: 'Accessory', uniq_id, uuid };
-                  } else {
-                    this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-                  }
-                  // debug('discoveryTopicMap', this.discoveryTopicMap[topic]);
-                  break;
-                default:
-                  this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-              }
-            } else if (message.name) {
-              // this.log.info('existingAccessory:', existingAccessory.displayName, existingAccessory)
-              // this.log.info('this.services:', this.services)
-              this.log.info('Creating service:', message.name, message.tasmotaType);
-              switch (message.tasmotaType) {
-                case 'sensor':
-                  this.services[uniq_id] = new tasmotaSensorService(this, existingAccessory, uniq_id);
-                  if (!message.dev_cla) { // This is the device status topic
-                    this.discoveryTopicMap[topic] = { topic, type: 'Accessory', uniq_id, uuid };
-                  } else {
-                    this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-                  }
-                  break;
-                case 'light':
-                  this.services[uniq_id] = new tasmotaLightService(this, existingAccessory, uniq_id);
-                  this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-                  break;
-                case 'fan':
-                case 'fanFixed':
-                  this.services[uniq_id] = new tasmotaFanService(this, existingAccessory, uniq_id);
-                  this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-                  break;
-                case 'switch':
-                  this.services[uniq_id] = new tasmotaSwitchService(this, existingAccessory, uniq_id);
-                  this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-                  break;
-                case 'garageDoor':
-                  this.services[uniq_id] = new tasmotaGarageService(this, existingAccessory, uniq_id);
-                  this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-                  break;
-                case 'binary_sensor':
-                  this.services[uniq_id] = new tasmotaBinarySensorService(this, existingAccessory, uniq_id);
-                  this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-                  break;
-                default:
-                  this.log.warn('Warning: Unhandled Tasmota device type', message.tasmotaType);
-              }
-            } else {
-              this.log.warn('Warning: missing friendly name for topic ', topic);
-            }
-
-            debug('discoveryDevices - this.api.updatePlatformAccessories - %d', existingAccessory.services.length);
-            this.api.updatePlatformAccessories([existingAccessory]);
-          } else if (message.name) {
-            // the accessory does not yet exist, so we need to create it
-            this.log.info('Adding new accessory:', message.name);
-
-            // create a new accessory
-            const accessory = new this.api.platformAccessory(message.name, uuid);
-
-            // store a copy of the device object in the `accessory.context`
-            // the `context` property can be used to store any data about the accessory you may need
-            accessory.context.device = {};
-            accessory.context.device[uniq_id] = message;
-            // accessory.context.mqttHost = mqttHost;
-            accessory.context.identifier = identifier;
-
-            // create the accessory handler for the newly create accessory
-            // this is imported from `platformAccessory.ts`
-            switch (message.tasmotaType) {
-              case 'switch':
-                this.services[uniq_id] = new tasmotaSwitchService(this, accessory, uniq_id);
-                this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-                break;
-              case 'garageDoor':
-                this.services[uniq_id] = new tasmotaGarageService(this, accessory, uniq_id);
-                this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-                break;
-              case 'light':
-                this.services[uniq_id] = new tasmotaLightService(this, accessory, uniq_id);
-                this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-                break;
-              case 'fan':
-              case 'fanFixed':
-                this.services[uniq_id] = new tasmotaFanService(this, accessory, uniq_id);
-                this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-                break;
-              case 'sensor':
-                this.services[uniq_id] = new tasmotaSensorService(this, accessory, uniq_id);
-                if (!message.dev_cla) { // This is the device status topic
-                  this.discoveryTopicMap[topic] = { topic, type: 'Accessory', uniq_id, uuid };
-                } else {
-                  this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-                }
-                break;
-              case 'binary_sensor':
-                this.services[uniq_id] = new tasmotaBinarySensorService(this, accessory, uniq_id);
-                this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
-                break;
-              default:
-                this.log.warn('Warning: Unhandled Tasmota device type', message.tasmotaType);
-            }
-            debug('discovery devices - this.api.registerPlatformAccessories - %d', accessory.services.length);
-            if (accessory.services.length > 1) {
-              this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
-              this.accessories.push(accessory);
-            } else {
-              this.log.warn('Warning: incomplete HASS Discovery message and device definition', topic, config.name);
-            }
-          } else {
-            this.log.warn('Warning: Missing accessory friendly name', topic, config.name);
-          }
-
-          //          if (this.services[uniq_id] && this.services[uniq_id].service &&
-          // this.services[uniq_id].service.getCharacteristic(this.Characteristic.ConfiguredName).listenerCount('set') < 1) {
-          //            (this.services[uniq_id].service.getCharacteristic(this.Characteristic.ConfiguredName)
-          //              || this.services[uniq_id].service.addCharacteristic(this.Characteristic.ConfiguredName))
-          //              .on('set', setConfiguredName.bind(this.services[uniq_id]));
-          //          }
-        } else {
+        // Quick pre-check: only buffer if the message has a device identifier
+        const rawMessage = normalizeMessage(config);
+        const identifier = rawMessage.dev?.ids?.[0];
+        if (!identifier) {
           this.log.warn('Warning: Malformed HASS Discovery message', topic, config.name);
+          return;
         }
+
+        // Buffer message for this device
+        if (!this.pendingDiscovery.has(identifier)) {
+          this.pendingDiscovery.set(identifier, []);
+        }
+        this.pendingDiscovery.get(identifier)!.push({ topic, config });
+        debug('Buffering discovery for %s (%d messages pending)', identifier, this.pendingDiscovery.get(identifier)!.length);
+
+        // Reset the debounce timer for this device
+        const existing = this.pendingTimers.get(identifier);
+        if (existing) {
+          clearTimeout(existing);
+        }
+        this.pendingTimers.set(
+          identifier,
+          setTimeout(() => this.flushPendingDiscovery(identifier), this.discoveryDebounce),
+        );
       } else {
         debug('filtered', topic);
       }
     });
   }
 
+  /**
+   * Called when the debounce timer fires for a device. Sorts all buffered
+   * discovery messages for that device by topic and processes them in order.
+   */
+  private flushPendingDiscovery(identifier: string): void {
+    const pending = this.pendingDiscovery.get(identifier);
+    if (!pending) {
+      return;
+    }
+
+    this.pendingTimers.delete(identifier);
+    this.pendingDiscovery.delete(identifier);
+
+    // Sort by topic for deterministic, reproducible processing order:
+    // 1. Primary service types first (switch, light, garageDoor, fan, binary_sensor)
+    // 2. General sensors (non-status) next  — homeassistant/sensor/<id>/config
+    // 3. Status sensors last               — homeassistant/sensor/<id>_status/config
+    // The type is taken from the second segment of the topic path:
+    //   homeassistant/<type>/<uniq_id>/config
+    const topicPriority = (entry: { topic: string; config: TasmotaDiscoveryMessage }): number => {
+      const topicType = entry.topic.split('/')[1];
+      if (topicType !== 'sensor') {
+        return 0;
+      } // switch, light, fan, binary_sensor, garageDoor
+      if ((entry.config.uniq_id ?? '').endsWith('_status')) {
+        return 2;
+      } // sensor/_status — always last
+      return 1; // all other sensors
+    };
+    pending.sort((a, b) => {
+      const diff = topicPriority(a) - topicPriority(b);
+      return diff !== 0 ? diff : a.topic.localeCompare(b.topic);
+    });
+    debug('flushPendingDiscovery: %s — processing %d messages', identifier, pending.length);
+
+    for (const { topic, config } of pending) {
+      this.processDiscoveredMessage(topic, config);
+    }
+  }
+
+  /**
+   * Processes a single normalised discovery message. Called for each message
+   * in topic-sorted order after the per-device debounce window closes.
+   */
+  private processDiscoveredMessage(topic: string, config: TasmotaDiscoveryMessage): void {
+    let message = normalizeMessage(config);
+    // debug('normalizeMessage ->', message);
+    if (message.dev?.ids?.[0]) {
+      const identifier = message.dev.ids[0]; // Unique per accessory
+      const uniq_id: string = message.uniq_id as string; // Unique per service
+
+      message = this.discoveryOveride(uniq_id, message);
+      debug('Discovered ->', topic, config.name, message);
+      const uuid = this.api.hap.uuid.generate(identifier);
+
+      // OMG climate configs carry only dev.ids, and the rssi sensor that used to set the
+      // accessory information may be hidden, so take it from any OMG message that has it
+      const omgInfo = omgAccessoryInfo(message);
+      const infoAccessory = omgInfo && this.accessories.find(accessory => accessory.UUID === uuid);
+      if (omgInfo && infoAccessory) {
+        infoAccessory.getService(this.Service.AccessoryInformation)!
+          .setCharacteristic(this.Characteristic.Manufacturer, omgInfo.manufacturer)
+          .setCharacteristic(this.Characteristic.Model, omgInfo.model)
+          .setCharacteristic(this.Characteristic.FirmwareRevision, omgInfo.firmware)
+          .setCharacteristic(this.Characteristic.SerialNumber, identifier);
+      }
+
+      if ((this.config.hideOmgSystem ?? true) && isOmgSystemEntity(message, uniq_id)) {
+        debug('Skipping OpenMQTTGateway system entity', topic, uniq_id);
+        // remove any service previously created or restored from cache for this entity
+        const cachedAccessory = this.accessories.find(accessory => accessory.UUID === uuid);
+        if (cachedAccessory) {
+          if (this.services[uniq_id]) {
+            this.serviceCleanup(uniq_id, cachedAccessory);
+          } else {
+            const serviceUuid = this.api.hap.uuid.generate(uniq_id);
+            const cachedService = cachedAccessory.services.find(service => service.UUID === serviceUuid || service.subtype === serviceUuid);
+            if (cachedService) {
+              cachedAccessory.removeService(cachedService);
+              this.api.updatePlatformAccessories([cachedAccessory]);
+            }
+          }
+        }
+        return;
+      }
+
+      // see if an accessory with the same uuid has already been registered and restored from
+      // the cached devices we stored in the `configureAccessory` method above
+      const existingAccessory = this.accessories.find(accessory => accessory.UUID === uuid);
+
+      if (existingAccessory) {
+        // the accessory already exists
+
+        this.log.info('Found existing accessory: %s - %s', message.name, uniq_id);
+
+        existingAccessory.context.device[uniq_id] = message;
+        existingAccessory.context.identifier = identifier;
+
+        this.discoveryTopicMap[topic] = { topic, type: 'Service', uniq_id, uuid };
+
+        if (this.services[uniq_id]) {
+          this.log.warn('Restoring existing service from cache:', message.name);
+          this.services[uniq_id].refresh();
+          const topicType = message.tasmotaType === 'sensor' && !message.dev_cla ? 'Accessory' : 'Service';
+          this.discoveryTopicMap[topic] = { topic, type: topicType, uniq_id, uuid };
+        } else if (message.name) {
+          this.log.info('Creating service:', message.name, message.tasmotaType);
+          const service = this.createService(message.tasmotaType, existingAccessory, uniq_id);
+          if (service) {
+            this.services[uniq_id] = service;
+            const topicType = message.tasmotaType === 'sensor' && !message.dev_cla ? 'Accessory' : 'Service';
+            this.discoveryTopicMap[topic] = { topic, type: topicType, uniq_id, uuid };
+          }
+        } else {
+          this.log.warn('Warning: missing friendly name for topic ', topic);
+        }
+
+        debug('discoveryDevices - this.api.updatePlatformAccessories - %d', existingAccessory.services.length);
+        this.api.updatePlatformAccessories([existingAccessory]);
+      } else if (message.name) {
+        // the accessory does not yet exist, so we need to create it
+        this.log.info('Adding new accessory:', message.name);
+
+        // create a new accessory
+        const accessory = new this.api.platformAccessory(message.name, uuid);
+
+        // store a copy of the device object in the `accessory.context`
+        accessory.context.device = {};
+        accessory.context.device[uniq_id] = message;
+        accessory.context.identifier = identifier;
+
+        const service = this.createService(message.tasmotaType, accessory, uniq_id);
+        if (service) {
+          this.services[uniq_id] = service;
+          const topicType = message.tasmotaType === 'sensor' && !message.dev_cla ? 'Accessory' : 'Service';
+          this.discoveryTopicMap[topic] = { topic, type: topicType, uniq_id, uuid };
+        }
+
+        debug('discovery devices - this.api.registerPlatformAccessories - %d', accessory.services.length);
+        if (service && accessory.services.length > 1) {
+          this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
+          this.accessories.push(accessory);
+        } else if (service) {
+          this.log.warn('Warning: incomplete HASS Discovery message and device definition', topic, config.name);
+        }
+      } else {
+        this.log.warn('Warning: Missing accessory friendly name', topic, config.name);
+      }
+
+      if (this.services[uniq_id] && this.services[uniq_id].service &&
+        this.services[uniq_id].service.getCharacteristic(this.Characteristic.ConfiguredName).listenerCount('set') < 1) {
+        (this.services[uniq_id].service.getCharacteristic(this.Characteristic.ConfiguredName)
+          || this.services[uniq_id].service.addCharacteristic(this.Characteristic.ConfiguredName))
+          .on('set', setConfiguredName.bind(this.services[uniq_id]));
+      }
+
+      // Send teleperiod once per physical device, after the _status message (which is always
+      // processed last). Derive the cmnd topic from the stat_t in the status message.
+      if (uniq_id.endsWith('_status') && !this.teleperiodSent.has(identifier)) {
+        const statTopic: string | undefined = message.stat_t;
+        if (statTopic && !statTopic.match(/[+#]/)) {
+          const teleperiodTopic = `${statTopic.substring(0, statTopic.lastIndexOf('/') + 1).replace('tele', 'cmnd')}teleperiod`;
+          debug('Sending teleperiod for %s → %s = %d', identifier, teleperiodTopic, this.teleperiod);
+          this.mqttHost.sendMessage(teleperiodTopic, this.teleperiod.toString());
+          this.teleperiodSent.add(identifier);
+        }
+      }
+    } else {
+      this.log.warn('Warning: Malformed HASS Discovery message', topic, config.name);
+    }
+  }
+
+  private createService(tasmotaType: string | undefined, accessory: PlatformAccessory, uniq_id: string): TasmotaService | undefined {
+    switch (tasmotaType) {
+      case 'switch':
+        return new tasmotaSwitchService(this, accessory, uniq_id);
+      case 'garageDoor':
+        return new tasmotaGarageService(this, accessory, uniq_id);
+      case 'light':
+        return new tasmotaLightService(this, accessory, uniq_id);
+      case 'fan':
+      case 'fanFixed':
+        return new tasmotaFanService(this, accessory, uniq_id);
+      case 'sensor':
+        return new tasmotaSensorService(this, accessory, uniq_id);
+      case 'climate':
+        return new tasmotaClimateService(this, accessory, uniq_id);
+      case 'binary_sensor':
+        return new tasmotaBinarySensorService(this, accessory, uniq_id);
+      default:
+        this.log.warn('Warning: Unhandled Tasmota device type', tasmotaType);
+        return undefined;
+    }
+  }
+
 
   discoveryOveride(uniq_id: string, message: any) {
     if (this.config.override) { // pre version 0.1.0 override configuration
-      // debug('override', this.config.override);
-
-      const overrides: any = [];
+      const overrides: Record<string, any> = {};
       for (const [key, value] of Object.entries(this.config.override)) {
-        // debug(`${key}: ${value}`);
         overrides[key] = value;
       }
       if (overrides[uniq_id]) {
-        // debug('Merging', this.config.override[uniq_id]);
         const merged = { ...message, ...this.config.override[uniq_id] };
-        // debug('Merged', merged);
         return normalizeMessage(merged);
       }
     } else if (this.config.injections) {
-      // debug('injections', this.config.injections);
 
       this.config.injections.forEach((overide: any) => {
         if (overide.topic === uniq_id) {
@@ -479,20 +513,21 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
       if (this.services[uniq_id].service) {
         this.log.info('Removing Service', this.services[uniq_id].service?.displayName);
 
-        if (this.services[uniq_id]?.statusSubscribe) {
-          // debug("Cleaned up listeners", mqttHost);
-          // debug(this.services[uniq_id].statusSubscribe.event);
-          if (this.services[uniq_id].statusSubscribe?.event) {
-            this.mqttHost.removeAllListeners(this.services[uniq_id].statusSubscribe?.event);
-          } else {
-            this.log.error('statusSubscribe.event missing', this.services[uniq_id].service?.displayName);
+        this.services[uniq_id].cleanup();
+
+        // Remove only this service's listeners, other services may share the topic
+        for (const subscription of [this.services[uniq_id].statusSubscribe, this.services[uniq_id].availabilitySubscribe]) {
+          if (!subscription?.event) {
+            continue;
           }
-          if (this.services[uniq_id]?.availabilitySubscribe) {
-            this.mqttHost.removeAllListeners(this.services[uniq_id].availabilitySubscribe?.event);
+          if (this.mqttHost.listeners(subscription.event).includes(subscription.callback)) {
+            this.mqttHost.removeListener(subscription.event, subscription.callback);
+          } else if (this.mqttHost.listenerCount(subscription.event) === 1) {
+            // Service that registered a different function than it stored, and nobody else listens
+            this.mqttHost.removeAllListeners(subscription.event);
           } else {
-            this.log.error('availabilitySubscribe missing', this.services[uniq_id].service?.displayName);
+            debug('serviceCleanup - listener not found for shared topic', subscription.event);
           }
-          // debug("Cleaned up listeners", existingAccessory.context.mqttHost);
         }
         // This error message is stupid......
         existingAccessory.removeService(this.services[uniq_id].service);
@@ -585,4 +620,15 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
       this.accessoryCleanup(accessory);
     });
   }
+}
+
+
+function setConfiguredName(this: tasmotaSwitchService | tasmotaGarageService | tasmotaLightService | tasmotaFanService | tasmotaSensorService | tasmotaBinarySensorService, value: any, callback: CharacteristicSetCallback) {
+  this.platform.log.debug('setConfiguredName for Service %sto %s', this.service?.displayName, value);
+  if (this.service) {
+    this.service.displayName = value;
+    this.service.setCharacteristic(this.platform.Characteristic.Name, this.service.displayName);
+    this.platform.api.updatePlatformAccessories([this.accessory]);
+  }
+  callback();
 }
