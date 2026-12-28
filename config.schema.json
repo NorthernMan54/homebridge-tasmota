@@ -10,56 +10,48 @@
       "name": {
         "title": "Name",
         "type": "string",
-        "required": true,
         "default": "Tasmota",
         "description": "Plugin name as displayed in the Homebridge log"
       },
       "mqttHost": {
         "title": "Mqtt Host Address",
         "type": "string",
-        "required": true,
         "default": "mqtt.local",
         "description": "This is the name / ip address for your MQTT Server."
       },
       "mqttUsername": {
         "title": "Username",
         "type": "string",
-        "required": false,
         "placeholder": "",
         "description": "This is the Username for your MQTT Broker."
       },
       "mqttPassword": {
         "title": "Password",
         "type": "string",
-        "required": false,
         "placeholder": "",
         "description": "This is the Password for your MQTT Broker."
       },
       "cleanup": {
         "title": "Disconnected Device Cleanup Timing",
         "type": "number",
-        "required": false,
         "default": 24,
         "description": "Cleanup of devices no longer connected too or responding on the network.  Time is in hours, defaults to 1 Day.  Maximum value is 596 hours ( 24 days ).  IF set to 0, cleanup is disabled."
       },
       "debug": {
         "title": "Debug Logging",
         "type": "boolean",
-        "required": false,
         "placeholder": false,
         "description": "Enable verbose DEBUG logging."
       },
       "history": {
         "title": "Enable support for sensor data history logging",
         "type": "boolean",
-        "required": false,
         "placeholder": false,
         "description": "Enable logging and graphing of historical sensor information. Must use a HomeKit app that supports data graphing to see charts."
       },
       "historyInterval": {
         "title": "Update interval for historical data.",
         "type": "number",
-        "required": false,
         "placeholder": 10,
         "description": "Update interval for the logging of history data.  Time is in minutes, defaults to 10 minutes. ( Development testing only. )",
         "condition": {
@@ -69,7 +61,6 @@
       "filter": {
         "title": "Filter device discovery topic ( Deprecated, please use filter allow )",
         "type": "string",
-        "required": false,
         "placeholder": "",
         "description": "Regular expression to filter discovery topic messages against. ie \"F52066|00F861\" limit discovery to these two devices.",
         "condition": {
@@ -79,7 +70,6 @@
       "filterAllow": {
         "title": "List discovery message topics allowed from discovery",
         "type": "array",
-        "required": false,
         "placeholder": "",
         "description": "A list of regex's specifying allowed disocvery topics. If this is non-empty all non-specified topics will be blocked.",
         "items": {
@@ -89,7 +79,6 @@
       "filterDeny": {
         "title": "List discovery message topics removed from discovery",
         "type": "array",
-        "required": false,
         "default": "",
         "description": "A list of regex's specifying topics to skip. Any matching mqtt topic will always be skipped, even if it matches a filterAllow rule.",
         "items": {
@@ -99,19 +88,16 @@
       "hideOmgSystem": {
         "title": "Hide OpenMQTTGateway system entities",
         "type": "boolean",
-        "required": false,
         "default": true,
         "description": "Skip OpenMQTTGateway system entities (connectivity, auto discovery switch, free memory, IP, RSSI, uptime, internal temperature, Connex controller ID, restart/erase/discovery buttons, BH1750 ftCd and W/m², BME altitude). Untick to show them."
       },
       "effects": {
         "title": "RGB Light Effects",
         "type": "boolean",
-        "required": false,
         "default": false,
         "description": "Enable ability to select RGB light effects.  Requires adding an additional accessory/UI widget for each RGB light."
       },
       "injections": {
-        "required": false,
         "type": "array",
         "title": " ",
         "buttonText": "Add additional topic to inject or overide.",
@@ -133,21 +119,21 @@
                 "properties": {
                   "key": {
                     "title": "Key to apply override to",
-                    "type": "string",
-                    "required": true
+                    "type": "string"
                   },
                   "value": {
                     "title": "Replacement value",
-                    "type": "string",
-                    "required": true
+                    "type": "string"
                   }
-                }
+                },
+                "required": ["key", "value"]
               }
             }
           }
         }
       }
-    }
+    },
+    "required": ["name", "mqttHost"]
   },
   "form": [
     {

@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file. This project uses [Semantic Versioning](https://semver.org/).
 
 
+## 0.2.5 (2026-12-28)
+
+### Fixes
+- Fix how required settings are listed in the settings schema, which Homebridge's plugin checks reported as a problem
+- Add the `supports-hap` keyword, which Homebridge's plugin checks ask for
+
+### Other Changes
+- Dependency updates
+
 ## 0.2.4 (2026-12-22)
 
 ### New
