@@ -117,7 +117,7 @@ export class tasmotaSwitchService extends TasmotaService {
    * These are sent when the user changes the state of an accessory, for example, turning on a Light bulb.
    */
   setOn(value: CharacteristicValue, callback: CharacteristicSetCallback) {
-    try {
+    this.runSet(callback, () => {
       this.platform.log.info('%s Set Characteristic On ->', this.service?.displayName, value);
 
       if (typeof this.accessory.context.device[this.uniq_id].pl_on === 'boolean') {
@@ -140,11 +140,7 @@ export class tasmotaSwitchService extends TasmotaService {
       } else {
         // debug('Not updating fakegato', this.service?.displayName);
       }
-    } catch (err: unknown) {
-      this.platform.log.error('ERROR:', (err && (err as Error).message ? (err as Error).message : err));
-    }
-    // you must call the callback function
-    callback(null);
+    });
   }
 }
 

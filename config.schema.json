@@ -34,8 +34,10 @@
       "cleanup": {
         "title": "Disconnected Device Cleanup Timing",
         "type": "number",
-        "default": 24,
-        "description": "Cleanup of devices no longer connected too or responding on the network.  Time is in hours, defaults to 1 Day.  Maximum value is 596 hours ( 24 days ).  IF set to 0, cleanup is disabled."
+        "default": 0,
+        "minimum": 0,
+        "maximum": 596,
+        "description": "Remove a device from HomeKit when it sent nothing for this many hours. It then loses its room and automations. Time without a connection to the MQTT broker does not count. Maximum value is 596 hours ( 24 days ). The default of 0 never removes a device."
       },
       "debug": {
         "title": "Debug Logging",

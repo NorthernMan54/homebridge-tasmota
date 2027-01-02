@@ -16,6 +16,14 @@ class MockMqtt extends EventEmitter {
   }
 
   sendMessage(_topic: string, _message: string) { }
+  isConnected() {
+    return true;
+  }
+
+  connectedFor() {
+    return Number.MAX_SAFE_INTEGER;
+  }
+
   publish(_topic: string, _message: string) { }
   subscribe(_topic: string) { }
 }

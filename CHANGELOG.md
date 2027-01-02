@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file. This project uses [Semantic Versioning](https://semver.org/).
 
 
+## 0.2.6 (unreleased)
+
+### Changes
+- `cleanup` now defaults to 0, so a device that is silent for a day is no longer removed from HomeKit, which also lost its room and automations. If your config has a value for `cleanup`, such as the old default of 24, it still applies. Time without a connection to the MQTT broker no longer counts
+
+### Fixes
+- A command that can't be sent, because the broker or the device is offline or the device was not discovered yet, now shows as failed in the Home app. Before, it looked as if it worked
+- Commands given while the broker is away are no longer sent when it comes back, so a garage door can't open by itself later
+- Accessories show No Response when the connection to the broker has been lost for 2 minutes, instead of their last state
+- An incomplete discovery message no longer stops Homebridge
+- An unknown garage door status is ignored instead of being passed on to HomeKit
+
 ## 0.2.5 (2026-12-28)
 
 ### Fixes

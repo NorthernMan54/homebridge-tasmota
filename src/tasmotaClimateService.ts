@@ -222,6 +222,12 @@ export class tasmotaClimateService extends TasmotaService {
    */
   setTargetTemperature(value: CharacteristicValue, callback: CharacteristicSetCallback) {
     this.platform.log.info('%s Set Characteristic TargetTemperature ->', this.accessory.displayName, value);
+    try {
+      this.checkReachable();
+    } catch (err: unknown) {
+      this.setFailed(callback, err);
+      return;
+    }
     this.pendingTemperature = Number(value);
 
     if (this.commandTimer) {
@@ -229,7 +235,11 @@ export class tasmotaClimateService extends TasmotaService {
     }
     this.commandTimer = setTimeout(() => {
       this.commandTimer = undefined;
-      this.publishTemperature();
+      try {
+        this.publishTemperature();
+      } catch (err: unknown) {
+        this.platform.log.error('Setpoint for \'%s\' was not sent: %s', this.config.name, err instanceof Error ? err.message : String(err));
+      }
     }, COMMAND_DEBOUNCE_MS);
 
     callback(null);

@@ -26,6 +26,9 @@ import { tasmotaSwitchService } from './tasmotaSwitchService.js';
 import { findVal, isOmgSystemEntity, normalizeMessage, omgAccessoryInfo } from './utils.js';
 const debug = createDebug('Tasmota:platform');
 
+// The broker may be away this long, such as for a restart, before the accessories show "No Response"
+const BROKER_GRACE_MS = 2 * 60 * 1000;
+
 /**
  * HomebridgePlatform
  * This class is the main constructor for your plugin, this is where you should
@@ -84,6 +87,9 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
   private cleanup: number;
   private timeouts: Record<number, NodeJS.Timeout> = {};
   private timeoutCounter: number = 1;
+  private brokerTimer?: ReturnType<typeof setTimeout>;
+  private brokerIsLost = false;
+  private readonly waitingForDiscovery = new Set<PlatformAccessory>();
 
   private debug: any;
 
@@ -103,7 +109,7 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
     this.CustomCharacteristics = new EveHomeKitTypes(this.api).Characteristics;
 
     this.log.debug('Finished initializing platform:', this.config.name);
-    this.cleanup = (this.config.cleanup !== undefined ? this.config.cleanup : 24); // #46
+    this.cleanup = (this.config.cleanup !== undefined ? this.config.cleanup : 0); // #46
     this.debug = this.config.debug || false;
     this.teleperiod = this.config.teleperiod || 300;
     this.discoveryDebounce = this.config.discoveryDebounce ?? 250;
@@ -152,6 +158,51 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
     });
 
     this.mqttHost = new Mqtt(this.config);
+    this.mqttHost.on('Disconnected', () => this.brokerDisconnected());
+    this.mqttHost.on('Connected', () => this.brokerConnected());
+  }
+
+  private brokerDisconnected() {
+    clearTimeout(this.brokerTimer);
+    this.brokerTimer = setTimeout(() => {
+      this.log.warn('No connection to the MQTT broker, accessories show No Response until it is back');
+      this.brokerIsLost = true;
+      Object.values(this.services).forEach(service => service.brokerLost());
+    }, BROKER_GRACE_MS);
+  }
+
+  private brokerConnected() {
+    clearTimeout(this.brokerTimer);
+    if (this.brokerIsLost) {
+      this.brokerIsLost = false;
+      this.log.info('Connected to the MQTT broker again');
+      Object.values(this.services).forEach(service => service.brokerBack());
+    }
+  }
+
+  private writableCharacteristics(accessory: PlatformAccessory) {
+    return accessory.services.filter(x => x.UUID !== this.Service.AccessoryInformation.UUID)
+      .flatMap(service => service.characteristics)
+      .filter(x => x.props.perms.includes(this.api.hap.Perms.PAIRED_WRITE) && x.UUID !== this.Characteristic.ConfiguredName.UUID);
+  }
+
+  /**
+   * Nothing can be sent to a restored accessory until its discovery message arrives, such as when the broker is
+   * down at startup. HomeKit would show those commands as done.
+   */
+  private refuseCommands(accessory: PlatformAccessory) {
+    const { HapStatusError, HAPStatus } = this.api.hap;
+    this.writableCharacteristics(accessory).forEach(x => x.onSet(() => {
+      this.log.error('Command for \'%s\' failed: the device was not discovered yet', accessory.displayName);
+      throw new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+    }));
+    this.waitingForDiscovery.add(accessory);
+  }
+
+  private acceptCommands(accessory: PlatformAccessory) {
+    if (this.waitingForDiscovery.delete(accessory)) {
+      this.writableCharacteristics(accessory).forEach(x => x.removeOnSet());
+    }
   }
 
   /**
@@ -171,6 +222,7 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
 
       // add the restored accessory to the accessories cache so we can track if it has already been registered
       this.accessories.push(accessory);
+      this.refuseCommands(accessory);
     } else {
       this.log.warn('Warning: Removing incomplete accessory definition from cache:', accessory.displayName);
       this.defunctAccessories.push(accessory);
@@ -322,7 +374,12 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
     debug('flushPendingDiscovery: %s — processing %d messages', identifier, pending.length);
 
     for (const { topic, config } of pending) {
-      this.processDiscoveredMessage(topic, config);
+      // This runs from a timer, where an error that nobody catches stops Homebridge
+      try {
+        this.processDiscoveredMessage(topic, config);
+      } catch (err: unknown) {
+        this.log.error('Could not process the discovery message on %s: %s', topic, err instanceof Error ? err.message : String(err));
+      }
     }
   }
 
@@ -336,6 +393,10 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
     if (message.dev?.ids?.[0]) {
       const identifier = message.dev.ids[0]; // Unique per accessory
       const uniq_id: string = message.uniq_id as string; // Unique per service
+      if (!uniq_id) {
+        this.log.warn('Warning: HASS Discovery message without a unique_id, skipping', topic, config.name);
+        return;
+      }
 
       message = this.discoveryOveride(uniq_id, message);
       debug('Discovered ->', topic, config.name, message);
@@ -393,6 +454,7 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
           this.discoveryTopicMap[topic] = { topic, type: topicType, uniq_id, uuid };
         } else if (message.name) {
           this.log.info('Creating service:', message.name, message.tasmotaType);
+          this.acceptCommands(existingAccessory);
           const service = this.createService(message.tasmotaType, existingAccessory, uniq_id);
           if (service) {
             this.services[uniq_id] = service;
@@ -463,6 +525,10 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
       case 'switch':
         return new tasmotaSwitchService(this, accessory, uniq_id);
       case 'garageDoor':
+        if (!accessory.context.device[uniq_id].stat_t) {
+          this.log.warn('Warning: Garage door without a state topic, skipping', accessory.context.device[uniq_id].name);
+          return undefined;
+        }
         return new tasmotaGarageService(this, accessory, uniq_id);
       case 'light':
         return new tasmotaLightService(this, accessory, uniq_id);
@@ -543,7 +609,7 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
     }
   }
 
-  autoCleanup(accessory: PlatformAccessory): number | null {
+  autoCleanup(accessory: PlatformAccessory, delay = this.cleanup * 60 * 60 * 1000): number | null {
     let timeoutID: number;
     // debug('autoCleanup', this.cleanup, accessory.displayName, accessory.context);
     // Check if 'stat_t' is available in the accessory context
@@ -559,9 +625,8 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
         // Create a new timeout ID and store it
         timeoutID = this.timeoutCounter++;
         this.timeouts[timeoutID] = setTimeout(
-          this.accessoryCleanup.bind(this),
-          this.cleanup * 60 * 60 * 1000, // Convert cleanup interval to milliseconds
-          accessory,
+          () => this.cleanupSilentAccessory(accessory),
+          delay,
         );
 
         // Save the new timeout ID in the accessory context for future clearing
@@ -575,6 +640,20 @@ export class tasmotaPlatform implements DynamicPlatformPlugin {
     } else {
       return null;
     }
+  }
+
+  /**
+   * The accessory sent nothing for the cleanup interval. That only says something about the device when the broker
+   * was connected all that time, so otherwise wait for the rest of a full interval.
+   */
+  private cleanupSilentAccessory(accessory: PlatformAccessory): void {
+    const remaining = this.cleanup * 60 * 60 * 1000 - this.mqttHost.connectedFor();
+    if (remaining > 0) {
+      debug('Not removing %s, the broker was not connected long enough', accessory.displayName);
+      this.autoCleanup(accessory, remaining);
+      return;
+    }
+    this.accessoryCleanup(accessory);
   }
 
   accessoryCleanup(existingAccessory: PlatformAccessory): void {
