@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file. This project uses [Semantic Versioning](https://semver.org/).
 
 
-## Unreleased
+## 0.2.6 (unreleased)
 
 ### Changes
 - `cleanup` now defaults to 0, so a device that is silent for a day is no longer removed from HomeKit, which also lost its room and automations. If your config has a value for `cleanup`, such as the old default of 24, it still applies. Time without a connection to the MQTT broker no longer counts
