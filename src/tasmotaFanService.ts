@@ -105,46 +105,32 @@ export class tasmotaFanService extends TasmotaService {
 
   setOn(value: CharacteristicValue, callback: CharacteristicSetCallback) {
     this.platform.log.info('%s Set Characteristic On ->', this.accessory.displayName, value);
+    const device = this.accessory.context.device[this.uniq_id];
 
-    if (!this.accessory.context.device[this.uniq_id].spds) {
-      // Not hampton bay fans with speeds rather than on
-      this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].cmd_t, (value
-        ? this.accessory.context.device[this.uniq_id].pl_on
-        : this.accessory.context.device[this.uniq_id].pl_off));
-    } else if (!value) {
-      // Turning off
-      this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].cmd_t, (value
-        ? this.accessory.context.device[this.uniq_id].pl_on
-        : this.accessory.context.device[this.uniq_id].pl_off));
-    } else {
+    if (device.spds && value) {
       // Turning on of Hampton bay RF Fans, they don't have a ON function but can restore previous speed
       this.setRotationSpeedFixed(this.service?.getCharacteristic(this.platform.Characteristic.RotationSpeed).value || 25, callback);
       return;
     }
-    callback(null);
+    this.runSet(callback, () => this.platform.mqttHost.sendMessage(device.cmd_t, value ? device.pl_on : device.pl_off));
   }
 
   setRotationSpeed(value: CharacteristicValue, callback: CharacteristicSetCallback) {
     this.platform.log.info('%s Set Characteristic RotationSpeed ->', this.accessory.displayName, value);
-    this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].bri_cmd_t, value.toString());
-    callback(null);
+    this.runSet(callback, () => this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].bri_cmd_t, value.toString()));
   }
 
   setRotationSpeedFixed(value: CharacteristicValue, callback: CharacteristicSetCallback) {
-    // debug('config', this.accessory.displayName, this.accessory.context.device[this.uniq_id]);
     this.platform.log.info('%s Set Characteristic RotationSpeedFixed ->', this.accessory.displayName, value);
-    if (Number(value) < 25) { // off
-      this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].cmd_t, this.accessory.context.device[this.uniq_id].pl_off);
-    } else if (Number(value) < 50) { // low
-      // debug('low', this.accessory.displayName, this.accessory.context.device[this.uniq_id].pl_lo_spd);
-      this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].cmd_t, this.accessory.context.device[this.uniq_id].pl_lo_spd);
-    } else if (Number(value) < 75) { // medium
-      // debug('medium', this.accessory.displayName, this.accessory.context.device[this.uniq_id].pl_med_spd);
-      this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].cmd_t, this.accessory.context.device[this.uniq_id].pl_med_spd);
-    } else { // high
-      // debug('high', this.accessory.displayName, this.accessory.context.device[this.uniq_id].pl_hi_spd);
-      this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].cmd_t, this.accessory.context.device[this.uniq_id].pl_hi_spd);
+    const device = this.accessory.context.device[this.uniq_id];
+    let payload = device.pl_hi_spd;
+    if (Number(value) < 25) {
+      payload = device.pl_off;
+    } else if (Number(value) < 50) {
+      payload = device.pl_lo_spd;
+    } else if (Number(value) < 75) {
+      payload = device.pl_med_spd;
     }
-    callback(null);
+    this.runSet(callback, () => this.platform.mqttHost.sendMessage(device.cmd_t, payload));
   }
 }

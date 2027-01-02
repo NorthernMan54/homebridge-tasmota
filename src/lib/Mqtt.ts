@@ -17,6 +17,7 @@ interface WildcardTopic {
 export class Mqtt extends EventEmitter {
   private connection: MqttClient;
   private wildCardTopics: WildcardTopic[] = [];
+  private connectedAt?: number;
 
   constructor(config: Config) {
     super();
@@ -24,6 +25,8 @@ export class Mqtt extends EventEmitter {
     const options = {
       username: config.mqttUsername || "",
       password: config.mqttPassword || "",
+      // Never keep a command to send it later: a garage door must not move when the broker comes back
+      queueQoSZero: false,
     };
 
     this.connection = mqttClient.connect(`mqtt://${config.mqttHost}`, options);
@@ -34,7 +37,17 @@ export class Mqtt extends EventEmitter {
   private setupConnectionHandlers(config: Config): void {
     this.connection.on("connect", () => {
       debug("Connected to MQTT broker");
+      this.connectedAt = Date.now();
       this.connection.subscribe("homeassistant/#");
+      this.emit("Connected");
+    });
+
+    this.connection.on("close", () => {
+      // Also emitted for every failed attempt to reconnect
+      if (this.connectedAt !== undefined) {
+        this.connectedAt = undefined;
+        this.emit("Disconnected");
+      }
     });
 
     this.connection.on("reconnect", () => {
@@ -116,7 +129,19 @@ export class Mqtt extends EventEmitter {
     if (!topic || !message) {
       throw new Error("sendMessage requires both topic and message");
     }
+    if (!this.isConnected()) {
+      throw new Error("Not connected to the MQTT broker");
+    }
     this.connection.publish(topic, message);
+  }
+
+  public isConnected(): boolean {
+    return this.connection.connected;
+  }
+
+  /** How long the current connection to the broker has been up, in ms. 0 when there is none */
+  public connectedFor(): number {
+    return this.connectedAt === undefined ? 0 : Date.now() - this.connectedAt;
   }
 
   private isWildcardTopic(topic: string): boolean {

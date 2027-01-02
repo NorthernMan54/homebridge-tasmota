@@ -152,13 +152,7 @@ export class tasmotaLightService extends TasmotaService {
 
   setActiveIdentifier(value: CharacteristicValue, callback: any) {
     this.platform.log.info('%s Set Effects Scheme ->', this.accessory.displayName, value);
-    try {
-      this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].fx_cmd_t, value.toString());
-      callback(null);
-    } catch (err: unknown) {
-      this.platform.log.debug(String((err && (err as Error).message ? (err as Error).message : err)));
-      callback(err);
-    }
+    this.runSet(callback, () => this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].fx_cmd_t, value.toString()));
   }
 
 
@@ -337,10 +331,9 @@ export class tasmotaLightService extends TasmotaService {
   setOn(value: CharacteristicValue, callback: CharacteristicSetCallback) {
     this.platform.log.info('%s Set Characteristic On ->', this.accessory.displayName, value);
 
-    this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].cmd_t, (value
+    this.runSet(callback, () => this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].cmd_t, (value
       ? this.accessory.context.device[this.uniq_id].pl_on
-      : this.accessory.context.device[this.uniq_id].pl_off));
-    callback(null);
+      : this.accessory.context.device[this.uniq_id].pl_off)));
   }
 
   // Brightness scale of the device (HA bri_scl, default 255; Tasmota sends 100)
@@ -352,9 +345,8 @@ export class tasmotaLightService extends TasmotaService {
   setBrightness(value: CharacteristicValue, callback: CharacteristicSetCallback) {
     this.platform.log.info('%s Set Characteristic Brightness ->', this.accessory.displayName, value);
     // Dimmer keeps a light in white mode; a pending colour change reads the new brightness when it is sent
-    this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].bri_cmd_t,
-      Math.round(Number(value) / 100 * this.briScale()).toString());
-    callback(null);
+    this.runSet(callback, () => this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].bri_cmd_t,
+      Math.round(Number(value) / 100 * this.briScale()).toString()));
   }
 
   setHue(value: CharacteristicValue, callback: CharacteristicSetCallback) {
@@ -366,7 +358,7 @@ export class tasmotaLightService extends TasmotaService {
         // debug("setTargetTemperature", this, thermostat);
         callback(null);
       }).catch((error) => {
-        callback(error);
+        this.setFailed(callback, error);
       });
     }
   }
@@ -380,15 +372,14 @@ export class tasmotaLightService extends TasmotaService {
         // debug("setTargetTemperature", this, thermostat);
         callback(null);
       }).catch((error) => {
-        callback(error);
+        this.setFailed(callback, error);
       });
     }
   }
 
   setColorTemperature(value: CharacteristicValue, callback: CharacteristicSetCallback) {
     this.platform.log.info('%s Set Characteristic ColorTemperature ->', this.accessory.displayName, value);
-    this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].clr_temp_cmd_t, value.toString());
-    callback(null);
+    this.runSet(callback, () => this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].clr_temp_cmd_t, value.toString()));
   }
 }
 
@@ -433,32 +424,41 @@ class ChangeHSB {
 
       if (!this.timeout) {
         this.timeout = setTimeout(() => {
-          // Unchanged values come from the characteristics when the command is sent, not when it was queued
-          const C = this.platform.Characteristic;
-          const current = (c: any) => this.light.service?.getCharacteristic(c).value;
-          const hue = Number(this.desiredState.newHue ?? current(C.Hue));
-          const sat = Number(this.desiredState.newSaturation ?? current(C.Saturation));
-          const bri = Number(this.desiredState.newBrightness ?? current(C.Brightness));
-          debug('put start %s', this.desiredState);
-          debug('HSL->RGB', ScaledHSVtoRGB(hue, sat, 50).toString());
+          const deferrals = this.deferrals;
+          this.deferrals = [];
+          this.timeout = null;
+          try {
+            this.light.checkReachable();
+            // Unchanged values come from the characteristics when the command is sent, not when it was queued
+            const C = this.platform.Characteristic;
+            const current = (c: any) => this.light.service?.getCharacteristic(c).value;
+            const hue = Number(this.desiredState.newHue ?? current(C.Hue));
+            const sat = Number(this.desiredState.newSaturation ?? current(C.Saturation));
+            const bri = Number(this.desiredState.newBrightness ?? current(C.Brightness));
+            debug('put start %s', this.desiredState);
+            debug('HSL->RGB', ScaledHSVtoRGB(hue, sat, 50).toString());
 
-          if (this.accessory.context.device[this.uniq_id].rgb_cmd_t) {
-            this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].rgb_cmd_t,
-              ScaledHSVtoRGB(hue, sat, 50).toString());
-          }
+            if (this.accessory.context.device[this.uniq_id].rgb_cmd_t) {
+              this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].rgb_cmd_t,
+                ScaledHSVtoRGB(hue, sat, 50).toString());
+            }
 
-          if (this.accessory.context.device[this.uniq_id].hs_cmd_t) {
-            this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].hs_cmd_t,
-              HSBtoTasmota(hue, sat, bri).toString());
-          }
-
-          for (const d of this.deferrals) {
-            d.resolve();
+            if (this.accessory.context.device[this.uniq_id].hs_cmd_t) {
+              this.platform.mqttHost.sendMessage(this.accessory.context.device[this.uniq_id].hs_cmd_t,
+                HSBtoTasmota(hue, sat, bri).toString());
+            }
+          } catch (err: unknown) {
+            this.desiredState = {};
+            for (const d of deferrals) {
+              d.reject(err);
+            }
+            return;
           }
 
           this.desiredState = {};
-          this.deferrals = [];
-          this.timeout = null;
+          for (const d of deferrals) {
+            d.resolve();
+          }
         }, this.waitTimeUpdate);
       }
     });

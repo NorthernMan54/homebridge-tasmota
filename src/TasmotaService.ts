@@ -1,6 +1,7 @@
 import createDebug from 'debug';
 import {
   Characteristic,
+  CharacteristicSetCallback,
   CharacteristicValue,
   Nullable,
   PlatformAccessory,
@@ -37,6 +38,8 @@ export class TasmotaService {
   public fakegato: string;
   public nunjucksEnvironment;
   protected uuid: string;
+  // False after the device's last will said it is gone
+  protected available = true;
 
   constructor(
     public readonly platform: tasmotaPlatform,
@@ -200,12 +203,64 @@ export class TasmotaService {
       this.platform.log.info('Marking accessory \'%s\' to %s', this.accessory.displayName, message.toString());
     }
 
-    if (message.toString() === this.accessory.context.device[this.uniq_id].pl_not_avail) {
+    this.available = message.toString() !== this.accessory.context.device[this.uniq_id].pl_not_avail;
+
+    if (!this.available) {
       const availability: Nullable<CharacteristicValue> | Error = new Error(`${this.accessory.displayName} ${message.toString()}`);
       this.characteristic?.updateValue(availability);
     } else {
       // debug("availabilityUpdate", this.characteristic);
       this.characteristic?.updateValue(this.characteristic?.value);
+    }
+  }
+
+  /**
+   * Run a HomeKit SET, and tell HomeKit when the command could not be sent. Without that, the Home app shows
+   * the new state although nothing happened.
+   */
+
+  protected runSet(callback: CharacteristicSetCallback, command: () => void) {
+    try {
+      this.checkReachable();
+      command();
+    } catch (err: unknown) {
+      this.setFailed(callback, err);
+      return;
+    }
+    callback(null);
+  }
+
+  protected checkReachable() {
+    if (!this.available) {
+      throw new Error('the device is offline');
+    }
+    if (!this.platform.mqttHost.isConnected()) {
+      throw new Error('not connected to the MQTT broker');
+    }
+  }
+
+  protected setFailed(callback: CharacteristicSetCallback, err: unknown) {
+    this.platform.log.error('Command for \'%s\' failed: %s', this.service?.displayName ?? this.accessory.displayName,
+      err instanceof Error ? err.message : String(err));
+    const { HapStatusError, HAPStatus } = this.platform.api.hap;
+    callback(new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE));
+  }
+
+  /**
+   * The broker has been away for a while, so the last known state may no longer be true: show "No Response"
+   */
+
+  brokerLost() {
+    this.characteristic?.updateValue(new Error('Not connected to the MQTT broker'));
+  }
+
+  /**
+   * The broker is back. Devices with an availability topic report there; the others go back to their last state
+   */
+
+  brokerBack() {
+    if (!this.availabilitySubscribe && this.characteristic) {
+      this.characteristic.updateValue(this.characteristic.value);
     }
   }
 

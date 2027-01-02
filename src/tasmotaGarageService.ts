@@ -115,6 +115,7 @@ export class tasmotaGarageService extends TasmotaService {
               break;
             default:
               this.platform.log.error('Unhandled Garage Door Status', value);
+              return; // not a state HomeKit knows, so keep the last one
           }
 
           if (this.characteristic?.value !== value) {
@@ -178,7 +179,7 @@ export class tasmotaGarageService extends TasmotaService {
    * These are sent when the user changes the state of an accessory, for example, turning on a Light bulb.
    */
   setDoorState(value: CharacteristicValue, callback: CharacteristicSetCallback) {
-    try {
+    this.runSet(callback, () => {
       if (this.service?.getCharacteristic(this.platform.Characteristic.TargetDoorState).value !== value) {
         this.platform.log.info('%s Pushing Garage Door Button ->', this.service?.displayName, value);
 
@@ -187,11 +188,7 @@ export class tasmotaGarageService extends TasmotaService {
       } else {
         this.platform.log.error('%s Not Pushing Garage Door Button ->', this.service?.displayName, value);
       }
-    } catch (err: unknown) {
-      this.platform.log.debug(String((err && (err as Error).message ? (err as Error).message : err)));
-    }
-    // you must call the callback function
-    callback(null);
+    });
   }
 }
 
